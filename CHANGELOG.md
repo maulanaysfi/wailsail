@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2-beta] - 2026-12-01
+
 ### Added
 - **Workload Scheduling & Rollout Specs (`specs.ts`, `DetailDrawer`)**: Rendered `tolerations`, `affinity`, `nodeSelector`, `topologySpreadConstraints`, `securityContext`, `hostNetwork`/`hostPID`/`hostIPC`, `schedulerName`, `runtimeClassName`, `dnsPolicy`, `terminationGracePeriodSeconds`, `imagePullSecrets`, `volumes`, `DaemonSet` rolling update fields, and `CronJob` job-template/history specs inside `Specification & status` with expand toggles.
 
