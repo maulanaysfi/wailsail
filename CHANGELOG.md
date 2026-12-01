@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Workload Scheduling & Rollout Specs (`specs.ts`, `DetailDrawer`)**: Rendered `tolerations`, `affinity`, `nodeSelector`, `topologySpreadConstraints`, `securityContext`, `hostNetwork`/`hostPID`/`hostIPC`, `schedulerName`, `runtimeClassName`, `dnsPolicy`, `terminationGracePeriodSeconds`, `imagePullSecrets`, `volumes`, `DaemonSet` rolling update fields, and `CronJob` job-template/history specs inside `Specification & status` with expand toggles.
 
 ### Changed
+- **Workspace & Stream Errors Moved to Toasts (`ResourceTable`, `DetailDrawer`, `ControlledPodsSection`, `LogViewer`, `TerminalView`, `BottomDock`)**: Moved inline error banners (including connection drops, `dial tcp`, and RBAC `forbidden` errors) to deduplicated bottom-right toast notifications, keeping modal validation banners inside `ApplyModal` and `PortForwardModal`.
+- **Disconnected Bottom Bar Guard (`App.svelte`)**: Disabled bottom bar `Apply` and `Forwards` buttons whenever no context is active or `clusterStatus === "disconnected"`.
 - **Themed Dropdown Menus (`Select.svelte`, `TopBar`, `SettingsModal`, `LogViewer`, `TerminalView`, `PortForwardModal`)**: Replaced native browser `<select>` controls with a theme-matched keyboard-accessible custom `<Select>` dropdown component using the existing light/dark theme tokens.
 - **Preserved Tab Scroll & Table State (`App.svelte`, `ResourceTable`, `DetailDrawer`, `store.svelte.ts`)**: Kept main-view table state and scroll positions alive across tab switches and saved per-tab `Overview` scroll offsets and subtabs across multi-tab navigation.
 

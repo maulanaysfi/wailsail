@@ -41,7 +41,7 @@
   let version = $state(0);
   let measureVersion = $state(0);
   let ended = $state(false);
-  let error = $state("");
+  let lastStreamErr = "";
   let restartNonce = $state(0);
   let scroller: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -87,6 +87,14 @@
     };
   }
 
+  function reportStreamError(err: unknown) {
+    const msg = errorMessage(err);
+    if (msg && msg !== lastStreamErr) {
+      lastStreamErr = msg;
+      app.toast(msg, "error", { key: `logs:${context}:${namespace}:${workload ? workload.uid : pod}` });
+    }
+  }
+
   // Load containers of the pod once (single-pod mode only).
   $effect(() => {
     const ctx = context,
@@ -102,7 +110,7 @@
         }
       })
       .catch((e) => {
-        error = errorMessage(e);
+        reportStreamError(e);
         onStatus?.("disconnected");
       });
   });
@@ -139,12 +147,15 @@
     untrack(() => {
       resetEntries(true);
       ended = false;
-      error = "";
+      lastStreamErr = "";
       onStatus?.("connecting");
     });
     const id = newStreamId();
     const off = on<LogEvent>(topics.logs(id), (ev) => {
-      if (ev.connected) onStatus?.("connected");
+      if (ev.connected) {
+        lastStreamErr = "";
+        onStatus?.("connected");
+      }
       if (ev.podCount !== undefined) podCount = ev.podCount;
       if (ev.totalPods !== undefined) totalPods = ev.totalPods;
       const hasEntries = (ev.entries?.length ?? 0) > 0;
@@ -167,7 +178,7 @@
         version++;
       }
       if (ev.error) {
-        error = ev.error;
+        reportStreamError(ev.error);
         onStatus?.("disconnected");
       }
       if (ev.ended) {
@@ -187,7 +198,7 @@
         )
       : Logs.Start(ctx, ns, p, { container: c, tailLines: tail, timestamps: ts, previous: prev, follow: flw }, id);
     startPromise.catch((e) => {
-      error = errorMessage(e);
+      reportStreamError(e);
       ended = true;
       onStatus?.("disconnected");
     });
@@ -404,8 +415,6 @@
     {#if ended}<span class="pill">EOF</span>{/if}
   </div>
 
-  {#if error}<div class="banner error">{error}</div>{/if}
-
   <div
     class="out"
     class:wrap
@@ -492,8 +501,5 @@
   }
   .line:hover {
     background: var(--hover);
-  }
-  .banner {
-    margin: var(--space-2) var(--space-3) 0;
   }
 </style>

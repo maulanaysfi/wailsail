@@ -40,7 +40,8 @@
   let podMetrics = $state<Record<string, ContainerMetrics>>({});
   let metricsAvailable = $state(false);
   let loading = $state(true);
-  let error = $state("");
+  let hasError = $state(false);
+  let lastWatchErr = "";
   let filter = $state("");
   let sortKey = $state("name");
   let sortAsc = $state(true);
@@ -89,7 +90,8 @@
       totalRows = 0;
       columns = [];
       loading = true;
-      error = "";
+      hasError = false;
+      lastWatchErr = "";
       scrollTop = 0;
       savedScrollTop = 0;
       if (gridEl) gridEl.scrollTop = 0;
@@ -97,23 +99,33 @@
       menu = null;
       version++;
     });
+    const reportWatchError = (msg: string) => {
+      hasError = true;
+      loading = false;
+      if (msg && msg !== lastWatchErr) {
+        lastWatchErr = msg;
+        app.toast(msg, "error", { key: `watch:${resScopeKey}` });
+      }
+    };
     const id = newStreamId();
     const off = on<WatchEvent>(topics.watch(id), (ev) => {
       if (ev.reset) {
         rows.clear();
         if (ev.columns) columns = ev.columns;
         loading = false;
+        if (!ev.error) {
+          hasError = false;
+          lastWatchErr = "";
+        }
       }
       for (const r of ev.upserts ?? []) rows.set(r.key, r);
       for (const k of ev.deletes ?? []) rows.delete(k);
       totalRows = rows.size;
-      error = ev.error ?? (ev.reset ? "" : error);
-      if (ev.error) loading = false;
+      if (ev.error) reportWatchError(ev.error);
       version++;
     });
     Kube.Watch(ctx, refOf(r), ns, id).catch((e) => {
-      error = errorMessage(e);
-      loading = false;
+      reportWatchError(errorMessage(e));
     });
     return () => {
       off();
@@ -520,10 +532,6 @@
     </div>
   </div>
 
-  {#if error}
-    <div class="banner error">{error}</div>
-  {/if}
-
   <div
     class="grid-wrap"
     bind:this={gridEl}
@@ -604,8 +612,8 @@
     </table>
     {#if loading}
       <p class="empty">Loading…</p>
-    {:else if view.length === 0 && !error}
-      <p class="empty">{filter ? "No matches" : "No resources"}</p>
+    {:else if view.length === 0}
+      <p class="empty">{filter ? "No matches" : hasError ? "Unable to load resources" : "No resources"}</p>
     {/if}
   </div>
 
@@ -794,8 +802,5 @@
     text-align: center;
     color: var(--muted);
     margin-top: var(--space-6);
-  }
-  .banner {
-    margin: 0 var(--space-3) var(--space-2);
   }
 </style>

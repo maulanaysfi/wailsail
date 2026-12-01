@@ -39,7 +39,8 @@
   let podVersion = $state(0);
   let podCols = $state<Column[]>([]);
   let podLoading = $state(false);
-  let podError = $state("");
+  let podFailed = $state(false);
+  let lastPodErr = "";
   let podPage = $state(0);
   let focusedPodKey = $state("");
   let podMenu = $state<{ row: Row; x: number; y: number } | null>(null);
@@ -94,7 +95,8 @@
         podRowsMap.clear();
         childRowsMap.clear();
         podCols = [];
-        podError = "";
+        podFailed = false;
+        lastPodErr = "";
         podLoading = false;
         podVersion++;
       });
@@ -131,7 +133,8 @@
       podRowsMap.clear();
       childRowsMap.clear();
       podCols = [];
-      podError = "";
+      podFailed = false;
+      lastPodErr = "";
       podLoading = true;
       podPage = 0;
       podVersion++;
@@ -168,17 +171,27 @@
         for (const r of ev.upserts ?? []) targetMap.set(r.key, r);
         for (const k of ev.deletes ?? []) targetMap.delete(k);
         if (ev.error) {
-          podError = ev.error;
+          podFailed = true;
           podLoading = false;
+          if (ev.error !== lastPodErr) {
+            lastPodErr = ev.error;
+            app.toast(ev.error, "error", { key: `pods-watch:${key}` });
+          }
         } else if (ev.reset) {
-          podError = "";
+          podFailed = false;
+          lastPodErr = "";
         }
         podVersion++;
       });
       Kube.WatchFiltered(ctx, ref, curPlan.namespace, labelSelector, fieldSelector, id).catch((e) => {
         if (cancelled) return;
-        podError = errorMessage(e);
+        const msg = errorMessage(e);
+        podFailed = true;
         podLoading = false;
+        if (msg && msg !== lastPodErr) {
+          lastPodErr = msg;
+          app.toast(msg, "error", { key: `pods-watch:${key}` });
+        }
       });
       cleanups.push(() => {
         off();
@@ -236,10 +249,10 @@
   </div>
   {#if plan.emptyHint}
     <p class="muted empty-inline">{plan.emptyHint}</p>
-  {:else if podError}
-    <div class="banner error inline-banner">{podError}</div>
   {:else if podLoading && controlledPods.length === 0}
     <p class="muted empty-inline">Loading…</p>
+  {:else if podFailed && controlledPods.length === 0}
+    <p class="muted empty-inline">Unable to load pods.</p>
   {:else if controlledPods.length === 0}
     <p class="muted empty-inline">No pods.</p>
   {:else}

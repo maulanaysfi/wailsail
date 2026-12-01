@@ -16,6 +16,7 @@
   let scaleInput: HTMLInputElement | undefined = $state();
   let scaleValue = $state(1);
   let scaleBusy = $state(false);
+  const disconnected = $derived(!app.context || app.clusterStatus === "disconnected");
 
   $effect(() => {
     const target = app.scaleTarget;
@@ -259,12 +260,17 @@
     <button
       class="ghost mini"
       onclick={() => (app.showApply = true)}
-      disabled={!app.context}
-      title="Apply YAML or JSON manifest to current cluster"
+      disabled={disconnected}
+      title={disconnected ? "Disconnected from cluster" : "Apply YAML or JSON manifest to current cluster"}
     >
       Apply
     </button>
-    <button class="ghost mini" onclick={() => (app.showForwards = true)} title="Manage active local port forwards">
+    <button
+      class="ghost mini"
+      onclick={() => (app.showForwards = true)}
+      disabled={disconnected}
+      title={disconnected ? "Disconnected from cluster" : "Manage active local port forwards"}
+    >
       Forwards
     </button>
     <button

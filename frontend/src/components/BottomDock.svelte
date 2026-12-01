@@ -1,5 +1,6 @@
 <script lang="ts">
   import { horizontalWheelScroll, startPointerDrag } from "../lib/dom";
+  import { errorMessage } from "../lib/api";
   import { app } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import LogViewer from "./LogViewer.svelte";
@@ -9,6 +10,13 @@
 
   function loadTerminalView() {
     return (terminalPromise ??= import("./TerminalView.svelte"));
+  }
+
+  function reportTerminalLoadError(id: string, err: unknown) {
+    queueMicrotask(() => {
+      app.toast(`Failed to load terminal: ${errorMessage(err)}`, "error", { key: `term-load:${id}` });
+    });
+    return "";
   }
 
   function startResize(e: PointerEvent) {
@@ -82,7 +90,8 @@
             onStatus={(s) => app.setDockStatus(t.id, s)}
           />
         {:catch err}
-          <div class="banner error loading-err">Failed to load terminal: {String(err)}</div>
+          {reportTerminalLoadError(t.id, err)}
+          <p class="muted loading-err">Failed to load terminal.</p>
         {/await}
       {/if}
     </div>

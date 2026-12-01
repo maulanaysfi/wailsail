@@ -147,6 +147,8 @@
         neatYaml = "";
         draft = "";
         editing = false;
+      } else {
+        app.toast(msg, "error", { key: `detail:${selResetKey}` });
       }
     } finally {
       if (seq === loadSeq) loading = false;
@@ -609,8 +611,6 @@
       </div>
     </div>
   {:else}
-    {#if error}<div class="banner error">{error}</div>{/if}
-
     {#if tab === "overview"}
       <div
         class="overview"
@@ -633,6 +633,8 @@
         />
       {:else if loading && !obj}
         <p class="empty">Loading…</p>
+      {:else if !obj && error}
+        <p class="empty">Unable to load {sel.type.kind} details.</p>
       {:else if obj}
         <section class="section">
           <h4>Metadata</h4>
@@ -1381,15 +1383,9 @@
   .yaml-hint {
     font-size: 12px;
   }
-  .overview :global(.inline-banner) {
-    margin: 0;
-  }
   .empty,
   .overview :global(.empty-inline) {
     margin: 0;
-  }
-  .banner {
-    margin: var(--space-2) var(--space-3);
   }
   .deleted-state {
     flex: 1;
