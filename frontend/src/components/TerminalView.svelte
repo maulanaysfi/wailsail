@@ -5,6 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { Exec, Kube, newStreamId, on, topics, errorMessage, type ContainerInfo, type ExecEvent } from "../lib/api";
   import type { DockStatus } from "../lib/store.svelte";
+  import Select from "./Select.svelte";
 
   let {
     context,
@@ -131,20 +132,24 @@
   <div class="bar">
     <label>
       Container
-      <select bind:value={container}>
-        {#each containers as c (c.name)}
-          <option value={c.name}>{c.name}{c.type !== "main" ? ` (${c.type})` : ""}</option>
-        {/each}
-      </select>
+      <Select
+        ariaLabel="Container"
+        bind:value={container}
+        options={containers.map((c) => ({ value: c.name, label: `${c.name}${c.type !== "main" ? ` (${c.type})` : ""}` }))}
+      />
     </label>
     <label>
       Shell
-      <select bind:value={shell}>
-        <option value="">auto (bash / sh)</option>
-        <option value="/bin/bash">/bin/bash</option>
-        <option value="/bin/sh">/bin/sh</option>
-        <option value="/bin/ash">/bin/ash</option>
-      </select>
+      <Select
+        ariaLabel="Shell"
+        bind:value={shell}
+        options={[
+          { value: "", label: "auto (bash / sh)" },
+          { value: "/bin/bash", label: "/bin/bash" },
+          { value: "/bin/sh", label: "/bin/sh" },
+          { value: "/bin/ash", label: "/bin/ash" },
+        ]}
+      />
     </label>
     <button onclick={() => reconnectNonce++} title="Reconnect interactive shell session">Reconnect</button>
     {#if exited}<span class="pill">exited</span>{/if}

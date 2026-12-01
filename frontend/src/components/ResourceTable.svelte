@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     Kube,
     newStreamId,
@@ -28,6 +28,8 @@
   import { unreadyWorkloadCells, workloadColumnIndices } from "../lib/specs";
   import RowContextMenu, { buildRowMenuItems } from "./RowContextMenu.svelte";
 
+  let { active = true }: { active?: boolean } = $props();
+
   const ROW_H = 32;
   const MIN_COL_W = 48;
 
@@ -36,12 +38,15 @@
   let totalRows = $state(0);
   let columns = $state<Column[]>([]);
   let podMetrics = $state<Record<string, ContainerMetrics>>({});
+  let metricsAvailable = $state(false);
   let loading = $state(true);
   let error = $state("");
   let filter = $state("");
   let sortKey = $state("name");
   let sortAsc = $state(true);
   let scrollTop = $state(0);
+  let savedScrollTop = 0;
+  let gridEl: HTMLDivElement | undefined = $state();
   let viewportH = $state(600);
 
   let colWidths = $state<Record<string, number>>({});
@@ -86,6 +91,8 @@
       loading = true;
       error = "";
       scrollTop = 0;
+      savedScrollTop = 0;
+      if (gridEl) gridEl.scrollTop = 0;
       focusedKey = "";
       menu = null;
       version++;
@@ -121,13 +128,16 @@
     const podView = isPod;
     if (!ctx || !podView) {
       podMetrics = {};
+      metricsAvailable = false;
       return;
     }
     let cancelled = false;
     const pull = () => {
       Kube.PodMetrics(ctx, ns)
-        .then((m) => {
-          if (!cancelled) podMetrics = (m as Record<string, ContainerMetrics>) ?? {};
+        .then((res) => {
+          if (cancelled) return;
+          metricsAvailable = !!res?.available;
+          podMetrics = (res?.metrics as Record<string, ContainerMetrics>) ?? {};
         })
         .catch(() => {});
     };
@@ -137,6 +147,18 @@
       cancelled = true;
       clearInterval(timer);
     };
+  });
+
+  // Restore scrollTop after switching back from a PageTab (hiding resets scrollTop in WebKitGTK).
+  $effect(() => {
+    if (!active || !gridEl) return;
+    const target = savedScrollTop;
+    tick().then(() => {
+      if (gridEl && active) {
+        gridEl.scrollTop = target;
+        scrollTop = target;
+      }
+    });
   });
 
   function podUsageFor(r: Row): ContainerMetrics | undefined {
@@ -152,16 +174,17 @@
     const u = podUsageFor(r);
     const pr = r.podResources;
     if (kind === "cpu") {
-      return buildResourceMeter("cpu", u ? u.cpuMilli : null, pr?.cpuRequest, pr?.cpuLimit);
+      return buildResourceMeter("cpu", u ? u.cpuMilli : null, pr?.cpuRequest, pr?.cpuLimit, metricsAvailable);
     }
-    return buildResourceMeter("memory", u ? u.memoryBytes : null, pr?.memoryRequest, pr?.memoryLimit);
+    return buildResourceMeter("memory", u ? u.memoryBytes : null, pr?.memoryRequest, pr?.memoryLimit, metricsAvailable);
   }
 
   const maxMeterPx = $derived.by<{ cpu: number; memory: number }>(() => {
     version;
     podMetrics;
+    metricsAvailable;
     fontGen;
-    if (!isPod) return { cpu: 0, memory: 0 };
+    if (!isPod || !metricsAvailable) return { cpu: 0, memory: 0 };
     const font = '12px "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const cpuTexts = new Set<string>();
     const memTexts = new Set<string>();
@@ -212,7 +235,7 @@
             label: "CPU Usage",
             defaultWidth: 168,
             meter: "cpu",
-            get: (r) => podMeterFor(r, "cpu").usedText,
+            get: (r) => podMeterFor(r, "cpu").plainText,
           },
           {
             key: "memory-usage",
@@ -220,7 +243,7 @@
             label: "Memory Usage",
             defaultWidth: 168,
             meter: "memory",
-            get: (r) => podMeterFor(r, "memory").usedText,
+            get: (r) => podMeterFor(r, "memory").plainText,
           },
         ]
       : [];
@@ -481,7 +504,7 @@
       </div>
     </div>
   {:else}
-    <span class="cell-meter-plain">{meter.usedText}</span>
+    <span class="cell-meter-plain">{meter.plainText}</span>
   {/if}
 {/snippet}
 
@@ -503,9 +526,12 @@
 
   <div
     class="grid-wrap"
+    bind:this={gridEl}
     bind:clientHeight={viewportH}
     onscroll={(e) => {
+      if (!active) return;
       scrollTop = e.currentTarget.scrollTop;
+      savedScrollTop = scrollTop;
       if (menu) menu = null;
     }}
   >

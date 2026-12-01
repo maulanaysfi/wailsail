@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     Kube,
     errorMessage,
@@ -28,7 +28,19 @@
   import Icon from "./Icon.svelte";
   import YamlEditor from "./YamlEditor.svelte";
 
-  let { sel, fullPage = false, onClose }: { sel: Selection; fullPage?: boolean; onClose?: () => void } = $props();
+  let {
+    sel,
+    tabId,
+    fullPage = false,
+    visible = true,
+    onClose,
+  }: {
+    sel: Selection;
+    tabId?: string;
+    fullPage?: boolean;
+    visible?: boolean;
+    onClose?: () => void;
+  } = $props();
 
   let tab = $state<"overview" | "yaml" | "manifest">("overview");
   let obj = $state<Record<string, any> | null>(null);
@@ -37,6 +49,7 @@
   let rollingBackRev = $state<number | null>(null);
   let events = $state<EventInfo[]>([]);
   let metrics = $state<Record<string, ContainerMetrics>>({});
+  let metricsAvailable = $state(false);
   let yaml = $state("");
   let neatYaml = $state("");
   let neat = $state(false);
@@ -44,6 +57,9 @@
   let editing = $state(false);
   let loading = $state(false);
   let overviewScrollToken = $state(0);
+  let overviewEl: HTMLDivElement | undefined = $state();
+  let localOverviewScrollTop = 0;
+  let pendingScrollRestore = false;
   function defaultDrawerWidth(): number {
     if (typeof window === "undefined") return 600;
     return Math.min(1100, Math.max(384, Math.round((window.innerWidth / cssZoom()) * 0.45)));
@@ -73,7 +89,19 @@
         : yaml,
   );
   const dirty = $derived(editing && draft !== activeYaml);
-  const selResetKey = $derived(`${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+  const selResetKey = $derived(`${tabId ?? ""}\0${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+
+  function isNotFoundError(msg: string): boolean {
+    return /\bnot found\b|\b404\b/i.test(msg);
+  }
+
+  const isDeleted = $derived(!loading && !!error && isNotFoundError(error));
+
+  function setTab(next: "overview" | "yaml" | "manifest") {
+    tab = next;
+    if (next === "overview") pendingScrollRestore = true;
+    if (tabId) app.setPageTabView(tabId, { subtab: next });
+  }
 
   let loadSeq = 0;
 
@@ -90,6 +118,7 @@
         const hd = await Kube.GetHelmRelease(ctx, ns, name);
         if (seq !== loadSeq) return;
         helmDetail = hd;
+        metricsAvailable = false;
         yaml = hd.userValues ?? "";
         neatYaml = hd.mergedValues ?? "";
         if (!editing) draft = helmUserOnly ? yaml : neatYaml;
@@ -100,12 +129,25 @@
       obj = (detail.object as Record<string, any>) ?? null;
       events = detail.events ?? [];
       metrics = (detail.metrics as Record<string, ContainerMetrics>) ?? {};
+      metricsAvailable = !!detail.metricsAvailable;
       yaml = detail.yaml ?? "";
       neatYaml = detail.neatYaml ?? yaml;
       if (!editing) draft = neat ? neatYaml : yaml;
     } catch (e) {
       if (seq !== loadSeq) return;
-      error = errorMessage(e);
+      const msg = errorMessage(e);
+      error = msg;
+      if (isNotFoundError(msg)) {
+        obj = null;
+        helmDetail = null;
+        events = [];
+        metrics = {};
+        metricsAvailable = false;
+        yaml = "";
+        neatYaml = "";
+        draft = "";
+        editing = false;
+      }
     } finally {
       if (seq === loadSeq) loading = false;
     }
@@ -145,16 +187,39 @@
       obj = null;
       helmDetail = null;
       rollingBackRev = null;
-      if (tab === "manifest" && !(sel.type.group === "helm.sh" && sel.type.resource === "releases")) {
+      localOverviewScrollTop = 0;
+      pendingScrollRestore = true;
+      const savedSubtab = tabId ? app.getPageTabView(tabId).subtab : undefined;
+      if (savedSubtab && (savedSubtab !== "manifest" || (sel.type.group === "helm.sh" && sel.type.resource === "releases"))) {
+        tab = savedSubtab;
+      } else if (tab === "manifest" && !(sel.type.group === "helm.sh" && sel.type.resource === "releases")) {
         tab = "overview";
       }
       events = [];
       metrics = {};
+      metricsAvailable = false;
       yaml = "";
       neatYaml = "";
       draft = "";
       expandedMeta = {};
       load();
+    });
+  });
+
+  $effect(() => {
+    if (visible && tab === "overview") {
+      pendingScrollRestore = true;
+    }
+  });
+
+  $effect(() => {
+    if (!visible || tab !== "overview" || loading || !overviewEl || (!obj && !helmDetail)) return;
+    if (!pendingScrollRestore) return;
+    const target = tabId ? app.getPageTabView(tabId).scrollTop : localOverviewScrollTop;
+    tick().then(() => {
+      if (!overviewEl || !visible || tab !== "overview") return;
+      overviewEl.scrollTop = target;
+      pendingScrollRestore = false;
     });
   });
 
@@ -203,7 +268,7 @@
         await Kube.UpgradeHelmRelease(app.context, sel.namespace, sel.name, draft);
         app.toast(`Release ${sel.name} upgraded`, "ok");
       } else {
-        await Kube.Update(app.context, refOf(sel.type), sel.namespace, sel.name, draft);
+        await Kube.Update(app.context, refOf(sel.type), sel.namespace, sel.name, draft, yaml);
         app.toast(`${sel.type.kind} ${sel.name} applied`, "ok");
       }
       editing = false;
@@ -325,7 +390,7 @@
   });
 
   const selectorGroups = $derived.by(() => buildSelectorGroups(obj));
-  const containersList = $derived.by(() => buildContainersList(sel.type.kind, obj, metrics));
+  const containersList = $derived.by(() => buildContainersList(sel.type.kind, obj, metrics, metricsAvailable));
   const podsPlan = $derived.by(() => buildControlledPodsPlan(kk, obj, sel.namespace));
 </script>
 
@@ -386,7 +451,7 @@
     {:else}
       <div class="meter-caption">
         <span class="meter-label">{meter.label}</span>
-        <span class="meter-plain">{meter.usedText}</span>
+        <span class="meter-plain">{meter.plainText}</span>
       </div>
     {/if}
   </div>
@@ -417,7 +482,7 @@
         role="tab"
         aria-selected={tab === "overview"}
         class:active={tab === "overview"}
-        onclick={() => (tab = "overview")}
+        onclick={() => setTab("overview")}
         title="Show object metadata, specification, and events"
       >
         Overview
@@ -426,7 +491,7 @@
         role="tab"
         aria-selected={tab === "yaml"}
         class:active={tab === "yaml"}
-        onclick={() => (tab = "yaml")}
+        onclick={() => setTab("yaml")}
         title={isHelmRelease ? "View or edit Helm release values" : "View or edit raw YAML manifest"}
       >
         {isHelmRelease ? "Values" : "YAML"}{dirty ? " *" : ""}
@@ -436,7 +501,7 @@
           role="tab"
           aria-selected={tab === "manifest"}
           class:active={tab === "manifest"}
-          onclick={() => (tab = "manifest")}
+          onclick={() => setTab("manifest")}
           title="View rendered Kubernetes manifest for this release"
         >
           Manifest
@@ -525,10 +590,38 @@
     {/if}
   </div>
 
-  {#if error}<div class="banner error">{error}</div>{/if}
+  {#if isDeleted}
+    <div class="deleted-state">
+      <p class="deleted-title">{sel.type.kind} "{sel.name}" has been deleted</p>
+      <p class="muted deleted-sub">
+        {sel.namespace ? `This resource in namespace "${sel.namespace}" no longer exists in this cluster.` : "This cluster resource no longer exists."}
+      </p>
+      <p class="mono muted deleted-err">{error}</p>
+      <div class="deleted-actions">
+        <button onclick={load} title={`Retry loading ${sel.type.kind} ${sel.name}`}>Retry</button>
+        <button
+          class="primary"
+          onclick={() => (onClose ? onClose() : app.closeSelection())}
+          title={fullPage ? "Close tab" : "Close detail panel"}
+        >
+          {fullPage ? "Close tab" : "Close"}
+        </button>
+      </div>
+    </div>
+  {:else}
+    {#if error}<div class="banner error">{error}</div>{/if}
 
-  {#if tab === "overview"}
-    <div class="overview" onscroll={() => overviewScrollToken++}>
+    {#if tab === "overview"}
+      <div
+        class="overview"
+        bind:this={overviewEl}
+        onscroll={(e) => {
+          overviewScrollToken++;
+          if (!visible || pendingScrollRestore) return;
+          localOverviewScrollTop = e.currentTarget.scrollTop;
+          if (tabId) app.setPageTabView(tabId, { scrollTop: localOverviewScrollTop });
+        }}
+      >
       {#if isHelmRelease}
         <HelmReleaseOverview
           detail={helmDetail}
@@ -855,6 +948,7 @@
       />
     {/if}
   {/if}
+{/if}
 </aside>
 
 <style>
@@ -1296,5 +1390,32 @@
   }
   .banner {
     margin: var(--space-2) var(--space-3);
+  }
+  .deleted-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: var(--space-2);
+    padding: var(--space-5);
+  }
+  .deleted-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+  .deleted-sub,
+  .deleted-err {
+    margin: 0;
+    max-width: 460px;
+    font-size: 12px;
+  }
+  .deleted-actions {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
   }
 </style>

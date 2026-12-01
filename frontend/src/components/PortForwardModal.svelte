@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { Kube, PortForward, on, topics, errorMessage, type ContainerPort, type Forward } from "../lib/api";
   import { app } from "../lib/store.svelte";
+  import Select from "./Select.svelte";
 
   let forwards = $state<Forward[]>([]);
   let ports = $state<ContainerPort[]>([]);
@@ -80,13 +81,14 @@
         <label>
           Remote port
           {#if ports.length}
-            <select bind:value={remotePort}>
-              {#each ports as p, i (`${p.port}/${p.protocol}/${p.name}/${i}`)}
-                <option value={p.port}>
-                  {p.port}{p.protocol && p.protocol !== "TCP" ? `/${p.protocol}` : ""}{p.name ? ` (${p.name})` : ""}
-                </option>
-              {/each}
-            </select>
+            <Select
+              ariaLabel="Remote port"
+              bind:value={remotePort}
+              options={ports.map((p) => ({
+                value: p.port,
+                label: `${p.port}${p.protocol && p.protocol !== "TCP" ? `/${p.protocol}` : ""}${p.name ? ` (${p.name})` : ""}`,
+              }))}
+            />
           {:else}
             <input type="number" min="1" max="65535" bind:value={remotePort} />
           {/if}
@@ -148,7 +150,7 @@
     font-size: 12px;
   }
   .form input,
-  .form select {
+  .form :global(.select-trigger) {
     min-width: 112px;
   }
   .form input {

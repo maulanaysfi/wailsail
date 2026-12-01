@@ -107,6 +107,7 @@ class AppState {
   now = $state(Date.now());
   #nav = $state<NavState>({ entries: [], index: -1 });
   #pageTabSeq = 0;
+  #tabViewState = new Map<string, { scrollTop: number; subtab?: "overview" | "yaml" | "manifest" }>();
 
   get activeTab(): PageTab | null {
     return this.activePageTab ? (this.pageTabs.find((t) => t.id === this.activePageTab) ?? null) : null;
@@ -382,6 +383,7 @@ class AppState {
     const nextIdx = tab.nav.index + delta;
     if (nextIdx < 0 || nextIdx >= tab.nav.entries.length) return;
     const nextSel = this.#resolveTabSelection(tab.nav.entries[nextIdx]) ?? tab.selection;
+    this.clearPageTabView(tab.id);
     this.pageTabs = this.pageTabs.map((t) =>
       t.id === tab.id ? { ...t, selection: nextSel, nav: { ...t.nav, index: nextIdx } } : t,
     );
@@ -448,13 +450,28 @@ class AppState {
     }
   }
 
+  getPageTabView(id: string): { scrollTop: number; subtab?: "overview" | "yaml" | "manifest" } {
+    return this.#tabViewState.get(id) ?? { scrollTop: 0 };
+  }
+
+  setPageTabView(id: string, patch: Partial<{ scrollTop: number; subtab: "overview" | "yaml" | "manifest" }>) {
+    const prev = this.#tabViewState.get(id) ?? { scrollTop: 0 };
+    this.#tabViewState.set(id, { ...prev, ...patch });
+  }
+
+  clearPageTabView(id: string) {
+    this.#tabViewState.delete(id);
+  }
+
   closePageTab(id: string) {
+    this.clearPageTabView(id);
     const next = closePageTabState(this.pageTabs, this.activePageTab, id);
     this.pageTabs = next.tabs;
     this.activePageTab = next.activeId;
   }
 
   closeAllPageTabs() {
+    this.#tabViewState.clear();
     this.pageTabs = [];
     this.activePageTab = null;
   }
@@ -479,6 +496,7 @@ class AppState {
       this.namespace = sel.namespace;
     }
     if (this.activeTab) {
+      this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);
       return;
     }
@@ -758,6 +776,7 @@ class AppState {
   openEdit(sel: Selection) {
     this.editOnOpen = true;
     if (this.activeTab) {
+      this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);
       return;
     }

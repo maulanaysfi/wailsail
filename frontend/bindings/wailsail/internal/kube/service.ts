@@ -85,11 +85,9 @@ export function PodContainers(contextName: string, $namespace: string, pod: stri
 
 /**
  * PodMetrics returns live CPU and memory usage for pods in namespace (or all
- * namespaces when namespace == ""). Keys are both "namespace/pod/container"
- * and "namespace/pod" (using the first container). Missing metrics-server
- * returns an empty map without error.
+ * namespaces when namespace == ""), along with whether metrics.k8s.io responded.
  */
-export function PodMetrics(contextName: string, $namespace: string): $CancellablePromise<{ [_ in string]?: $models.ContainerMetrics } | null> {
+export function PodMetrics(contextName: string, $namespace: string): $CancellablePromise<$models.PodMetricsResult> {
     return $Call.ByID(3387424442, contextName, $namespace);
 }
 
@@ -157,10 +155,13 @@ export function UninstallHelmRelease(contextName: string, $namespace: string, na
  * Update replaces an existing selected object via HTTP PUT (matching `kubectl edit`
  * semantics so removing attributes owned by other field managers, such as
  * finalizers or node-role labels, takes effect), rejecting changes to immutable
- * resource identity fields (kind, API group, name, namespace).
+ * resource identity fields (kind, API group, name, namespace). When baseManifest
+ * is provided and a 409 Conflict occurs (e.g. kubelet Node status heartbeats
+ * advancing resourceVersion), non-conflicting user changes are rebased onto the
+ * latest server object and retried.
  */
-export function Update(contextName: string, ref: $models.ResourceRef, $namespace: string, name: string, manifest: string): $CancellablePromise<$models.ApplyResult> {
-    return $Call.ByID(3635064223, contextName, ref, $namespace, name, manifest);
+export function Update(contextName: string, ref: $models.ResourceRef, $namespace: string, name: string, manifest: string, baseManifest: string): $CancellablePromise<$models.ApplyResult> {
+    return $Call.ByID(3635064223, contextName, ref, $namespace, name, manifest, baseManifest);
 }
 
 /**

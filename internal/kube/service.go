@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -258,11 +259,18 @@ type ContainerMetrics struct {
 // ObjectDetail bundles the structured object, its YAML representation,
 // neated YAML, related Kubernetes events, and live container metrics.
 type ObjectDetail struct {
-	Object   map[string]any              `json:"object"`
-	YAML     string                      `json:"yaml"`
-	NeatYAML string                      `json:"neatYaml"`
-	Events   []EventInfo                 `json:"events"`
-	Metrics  map[string]ContainerMetrics `json:"metrics"`
+	Object           map[string]any              `json:"object"`
+	YAML             string                      `json:"yaml"`
+	NeatYAML         string                      `json:"neatYaml"`
+	Events           []EventInfo                 `json:"events"`
+	Metrics          map[string]ContainerMetrics `json:"metrics"`
+	MetricsAvailable bool                        `json:"metricsAvailable"`
+}
+
+// PodMetricsResult holds container metrics for pods and whether metrics.k8s.io responded.
+type PodMetricsResult struct {
+	Available bool                        `json:"available"`
+	Metrics   map[string]ContainerMetrics `json:"metrics"`
 }
 
 // GetDetail fetches a resource's structured representation, YAML (without
@@ -287,13 +295,14 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 		neatYAML = string(b)
 	}
 	evs, _ := s.listObjectEvents(c, ref.Kind, namespace, name, string(obj.GetUID()))
-	metrics := s.fetchObjectMetrics(c, ref.Kind, namespace, name, clean.Object)
+	metrics, metricsAvailable := s.fetchObjectMetrics(c, ref.Kind, namespace, name, clean.Object)
 	return ObjectDetail{
-		Object:   clean.Object,
-		YAML:     string(b),
-		NeatYAML: neatYAML,
-		Events:   evs,
-		Metrics:  metrics,
+		Object:           clean.Object,
+		YAML:             string(b),
+		NeatYAML:         neatYAML,
+		Events:           evs,
+		Metrics:          metrics,
+		MetricsAvailable: metricsAvailable,
 	}, nil
 }
 
@@ -316,13 +325,11 @@ type podMetricsListPayload struct {
 }
 
 // PodMetrics returns live CPU and memory usage for pods in namespace (or all
-// namespaces when namespace == ""). Keys are both "namespace/pod/container"
-// and "namespace/pod" (using the first container). Missing metrics-server
-// returns an empty map without error.
-func (s *Service) PodMetrics(contextName, namespace string) (map[string]ContainerMetrics, error) {
+// namespaces when namespace == ""), along with whether metrics.k8s.io responded.
+func (s *Service) PodMetrics(contextName, namespace string) (PodMetricsResult, error) {
 	c, err := s.mgr.For(contextName)
 	if err != nil {
-		return nil, err
+		return PodMetricsResult{}, err
 	}
 	req := c.Typed.CoreV1().RESTClient().Get()
 	if namespace != "" {
@@ -332,9 +339,9 @@ func (s *Service) PodMetrics(contextName, namespace string) (map[string]Containe
 	}
 	raw, err := req.DoRaw(s.baseCtx)
 	if err != nil {
-		return map[string]ContainerMetrics{}, nil
+		return PodMetricsResult{Available: false, Metrics: map[string]ContainerMetrics{}}, nil
 	}
-	return parseAllPodsMetricsJSON(raw), nil
+	return PodMetricsResult{Available: true, Metrics: parseAllPodsMetricsJSON(raw)}, nil
 }
 
 func parseAllPodsMetricsJSON(raw []byte) map[string]ContainerMetrics {
@@ -356,28 +363,34 @@ func parseAllPodsMetricsJSON(raw []byte) map[string]ContainerMetrics {
 	return out
 }
 
-func (s *Service) fetchObjectMetrics(c *Clients, kind, namespace, name string, obj map[string]any) map[string]ContainerMetrics {
+func metricsAPIAvailable(c *Clients, ctx context.Context) bool {
+	_, err := c.Typed.CoreV1().RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1").DoRaw(ctx)
+	return err == nil
+}
+
+func (s *Service) fetchObjectMetrics(c *Clients, kind, namespace, name string, obj map[string]any) (map[string]ContainerMetrics, bool) {
 	if namespace == "" {
-		return nil
+		return nil, false
 	}
 	if kind == "Pod" {
 		raw, err := c.Typed.CoreV1().RESTClient().Get().
 			AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces", namespace, "pods", name).
 			DoRaw(s.baseCtx)
 		if err != nil {
-			return nil
+			// Single-pod 404 may just mean the pod has not emitted its first sample yet.
+			return nil, metricsAPIAvailable(c, s.baseCtx)
 		}
-		return parsePodMetricsJSON(raw)
+		return parsePodMetricsJSON(raw), true
 	}
 	// For workloads, aggregate matching pod metrics.
 	switch kind {
 	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job":
 	default:
-		return nil
+		return nil, false
 	}
 	matchLabels, _, _ := unstructured.NestedStringMap(obj, "spec", "selector", "matchLabels")
 	if len(matchLabels) == 0 {
-		return nil
+		return nil, metricsAPIAvailable(c, s.baseCtx)
 	}
 	sel := fields.SelectorFromSet(fields.Set(matchLabels)).String()
 	raw, err := c.Typed.CoreV1().RESTClient().Get().
@@ -385,9 +398,9 @@ func (s *Service) fetchObjectMetrics(c *Clients, kind, namespace, name string, o
 		Param("labelSelector", sel).
 		DoRaw(s.baseCtx)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	return parsePodMetricsListJSON(raw)
+	return parsePodMetricsListJSON(raw), true
 }
 
 func parsePodMetricsJSON(raw []byte) map[string]ContainerMetrics {
@@ -561,8 +574,11 @@ func (s *Service) Apply(contextName string, manifest string, defaultNamespace st
 // Update replaces an existing selected object via HTTP PUT (matching `kubectl edit`
 // semantics so removing attributes owned by other field managers, such as
 // finalizers or node-role labels, takes effect), rejecting changes to immutable
-// resource identity fields (kind, API group, name, namespace).
-func (s *Service) Update(contextName string, ref ResourceRef, namespace, name, manifest string) (ApplyResult, error) {
+// resource identity fields (kind, API group, name, namespace). When baseManifest
+// is provided and a 409 Conflict occurs (e.g. kubelet Node status heartbeats
+// advancing resourceVersion), non-conflicting user changes are rebased onto the
+// latest server object and retried.
+func (s *Service) Update(contextName string, ref ResourceRef, namespace, name, manifest, baseManifest string) (ApplyResult, error) {
 	c, err := s.mgr.For(contextName)
 	if err != nil {
 		return ApplyResult{}, err
@@ -580,7 +596,13 @@ func (s *Service) Update(contextName string, ref ResourceRef, namespace, name, m
 	if err := validateUpdateTarget(objs[0], ref, namespace, name); err != nil {
 		return ApplyResult{}, err
 	}
-	return s.updateObject(c, objs[0], namespace)
+	var baseObj *unstructured.Unstructured
+	if strings.TrimSpace(baseManifest) != "" {
+		if baseObjs, berr := DecodeManifest(baseManifest); berr == nil && len(baseObjs) == 1 {
+			baseObj = baseObjs[0]
+		}
+	}
+	return s.updateObject(c, objs[0], baseObj, namespace)
 }
 
 func validateUpdateTarget(obj *unstructured.Unstructured, ref ResourceRef, expectedNamespace, expectedName string) error {
@@ -634,16 +656,138 @@ func resolveObjectRef(c *Clients, obj *unstructured.Unstructured, defaultNamespa
 	}, nil
 }
 
-func (s *Service) updateObject(c *Clients, obj *unstructured.Unstructured, defaultNamespace string) (ApplyResult, error) {
+const maxUpdateConflictRetries = 3
+
+func (s *Service) updateObject(c *Clients, obj, baseObj *unstructured.Unstructured, defaultNamespace string) (ApplyResult, error) {
 	ref, err := resolveObjectRef(c, obj, defaultNamespace)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	PrepareForUpdate(obj)
-	if _, err := s.resourceClient(c, ref, obj.GetNamespace()).Update(s.baseCtx, obj, metav1.UpdateOptions{}); err != nil {
+	resClient := s.resourceClient(c, ref, obj.GetNamespace())
+	_, err = resClient.Update(s.baseCtx, obj, metav1.UpdateOptions{})
+	if err == nil {
+		return ApplyResult{Kind: ref.Kind, Namespace: obj.GetNamespace(), Name: obj.GetName()}, nil
+	}
+	if !apierrors.IsConflict(err) || baseObj == nil {
 		return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, obj.GetName(), err)
 	}
-	return ApplyResult{Kind: ref.Kind, Namespace: obj.GetNamespace(), Name: obj.GetName()}, nil
+
+	baseCopy := baseObj.DeepCopy()
+	PrepareForUpdate(baseCopy)
+	editedCopy := obj.DeepCopy()
+	lastErr := err
+	for range maxUpdateConflictRetries {
+		latest, getErr := resClient.Get(s.baseCtx, editedCopy.GetName(), metav1.GetOptions{})
+		if getErr != nil {
+			return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, editedCopy.GetName(), getErr)
+		}
+		PrepareForUpdate(latest)
+		merged, conflicts := rebaseObjectMap(baseCopy.Object, latest.Object, editedCopy.Object)
+		if len(conflicts) > 0 {
+			return ApplyResult{}, fmt.Errorf("%s %s: %w (concurrent edits on %s)",
+				ref.Kind, editedCopy.GetName(), lastErr, strings.Join(conflicts, ", "))
+		}
+		candidate := &unstructured.Unstructured{Object: merged}
+		PrepareForUpdate(candidate)
+		_, putErr := resClient.Update(s.baseCtx, candidate, metav1.UpdateOptions{})
+		if putErr == nil {
+			return ApplyResult{Kind: ref.Kind, Namespace: candidate.GetNamespace(), Name: candidate.GetName()}, nil
+		}
+		if !apierrors.IsConflict(putErr) {
+			return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, editedCopy.GetName(), putErr)
+		}
+		lastErr = putErr
+	}
+	return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, editedCopy.GetName(), lastErr)
+}
+
+// rebaseObjectMap performs a 3-way merge of user edits (base -> edited) onto
+// the latest server object. Volatile status and server-managed metadata fields
+// (resourceVersion, generation, managedFields) always take latest's values so
+// background heartbeats (e.g. kubelet Node status updates) never conflict.
+func rebaseObjectMap(base, latest, edited map[string]any) (map[string]any, []string) {
+	var conflicts []string
+	merged := threeWayMergeMap(base, latest, edited, "", &conflicts)
+	return merged, conflicts
+}
+
+func isServerOwnedPath(path string) bool {
+	return path == "status" ||
+		path == "metadata.resourceVersion" ||
+		path == "metadata.generation" ||
+		path == "metadata.managedFields"
+}
+
+func threeWayMergeMap(base, latest, edited map[string]any, prefix string, conflicts *[]string) map[string]any {
+	keys := make(map[string]struct{}, len(base)+len(latest)+len(edited))
+	for k := range base {
+		keys[k] = struct{}{}
+	}
+	for k := range latest {
+		keys[k] = struct{}{}
+	}
+	for k := range edited {
+		keys[k] = struct{}{}
+	}
+	sortedKeys := make([]string, 0, len(keys))
+	for k := range keys {
+		sortedKeys = append(sortedKeys, k)
+	}
+	sort.Strings(sortedKeys)
+
+	out := make(map[string]any, len(sortedKeys))
+	for _, k := range sortedKeys {
+		path := k
+		if prefix != "" {
+			path = prefix + "." + k
+		}
+		lv, inLatest := latest[k]
+		if isServerOwnedPath(path) {
+			if inLatest {
+				out[k] = lv
+			}
+			continue
+		}
+		bv, inBase := base[k]
+		ev, inEdited := edited[k]
+
+		srvChanged := inBase != inLatest || !reflect.DeepEqual(bv, lv)
+		usrChanged := inBase != inEdited || !reflect.DeepEqual(bv, ev)
+
+		if !srvChanged {
+			if inEdited {
+				out[k] = ev
+			}
+			continue
+		}
+		if !usrChanged {
+			if inLatest {
+				out[k] = lv
+			}
+			continue
+		}
+		if inLatest == inEdited && reflect.DeepEqual(lv, ev) {
+			if inEdited {
+				out[k] = ev
+			}
+			continue
+		}
+		bMap, bOK := bv.(map[string]any)
+		lMap, lOK := lv.(map[string]any)
+		eMap, eOK := ev.(map[string]any)
+		if bOK && lOK && eOK {
+			out[k] = threeWayMergeMap(bMap, lMap, eMap, path, conflicts)
+			continue
+		}
+		// One side added a nested map on a previously absent parent: treat empty base.
+		if !inBase && lOK && eOK {
+			out[k] = threeWayMergeMap(map[string]any{}, lMap, eMap, path, conflicts)
+			continue
+		}
+		*conflicts = append(*conflicts, path)
+	}
+	return out
 }
 
 func (s *Service) applyObject(c *Clients, obj *unstructured.Unstructured, defaultNamespace string) (ApplyResult, error) {

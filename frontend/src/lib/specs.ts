@@ -170,6 +170,7 @@ export function buildContainersList(
   kind: string,
   obj: Record<string, any> | null,
   metrics: Record<string, ContainerMetrics>,
+  metricsAvailable = true,
 ): ContainerSummary[] {
   const spec = (obj?.spec ?? {}) as Record<string, any>;
   const status = (obj?.status ?? {}) as Record<string, any>;
@@ -203,8 +204,8 @@ export function buildContainersList(
     const req = c.resources?.requests ?? {};
     const lim = c.resources?.limits ?? {};
     const usage = metrics[c.name];
-    const cpu = buildResourceMeter("cpu", usage ? usage.cpuMilli : null, req.cpu, lim.cpu);
-    const memory = buildResourceMeter("memory", usage ? usage.memoryBytes : null, req.memory, lim.memory);
+    const cpu = buildResourceMeter("cpu", usage ? usage.cpuMilli : null, req.cpu, lim.cpu, metricsAvailable);
+    const memory = buildResourceMeter("memory", usage ? usage.memoryBytes : null, req.memory, lim.memory, metricsAvailable);
 
     return {
       name: c.name,

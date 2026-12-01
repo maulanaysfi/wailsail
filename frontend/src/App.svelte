@@ -103,21 +103,27 @@
   <div class="workspace">
     <Sidebar />
     <div class="center">
-      <div class="upper" class:full-page={!!app.activeTab}>
-        {#if app.activeTab}
-          {@const activeTab = app.activeTab}
-          <DetailDrawer sel={activeTab.selection} fullPage onClose={() => app.closePageTab(activeTab.id)} />
-        {:else}
+      <div class="upper">
+        <div class="main-split" class:hidden-pane={!!app.activeTab}>
           {#if app.current}
-            <ResourceTable />
+            <ResourceTable active={!app.activeTab} />
           {:else if !app.resourcesLoading}
             <p class="placeholder">
               {app.connectionError ? `Disconnected from ${app.context || "cluster"}.` : "Select a context to browse resources."}
             </p>
           {/if}
           {#if app.selection}
-            <DetailDrawer sel={app.selection} />
+            <DetailDrawer sel={app.selection} visible={!app.activeTab} />
           {/if}
+        </div>
+        {#if app.activeTab}
+          {@const activeTab = app.activeTab}
+          <DetailDrawer
+            sel={activeTab.selection}
+            tabId={activeTab.id}
+            fullPage
+            onClose={() => app.closePageTab(activeTab.id)}
+          />
         {/if}
       </div>
       {#if app.dock.length > 0}
@@ -291,14 +297,20 @@
     min-height: 0;
   }
   .upper {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .main-split {
     display: grid;
     grid-template-columns: 1fr auto;
     flex: 1;
     min-width: 0;
     min-height: 0;
   }
-  .upper.full-page {
-    grid-template-columns: 1fr;
+  .hidden-pane {
+    display: none;
   }
   .placeholder {
     margin: auto;

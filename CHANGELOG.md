@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Themed Dropdown Menus (`Select.svelte`, `TopBar`, `SettingsModal`, `LogViewer`, `TerminalView`, `PortForwardModal`)**: Replaced native browser `<select>` controls with a theme-matched keyboard-accessible custom `<Select>` dropdown component using the existing light/dark theme tokens.
+- **Preserved Tab Scroll & Table State (`App.svelte`, `ResourceTable`, `DetailDrawer`, `store.svelte.ts`)**: Kept main-view table state and scroll positions alive across tab switches and saved per-tab `Overview` scroll offsets and subtabs across multi-tab navigation.
+
+### Fixed
+- **Hide Usage Bars Without Metrics Server (`internal/kube`, `ResourceTable`, `DetailDrawer`, `format.ts`, `specs.ts`)**: Detected `metrics.k8s.io/v1beta1` availability and hid container CPU/memory usage bars when unavailable, displaying configured Request/Limit or `N/A` text instead.
+- **Deleted Resource Tab Notice (`DetailDrawer`)**: Detected `404` / NotFound errors when loading or refreshing a deleted resource tab, cleared stale object state, and rendered a clear deleted-resource notice with `Retry` and `Close tab` actions.
+- **Node YAML Edit Optimistic Concurrency Conflicts (`internal/kube/service.go`)**: Automatically rebased non-conflicting user YAML edits onto the latest server object on HTTP `409 Conflict` (such as kubelet `Node` status heartbeats advancing `resourceVersion`) while surfacing genuine concurrent field conflicts.
+
 ## [0.3.1-beta] - 2026-11-27
 
 ### Added

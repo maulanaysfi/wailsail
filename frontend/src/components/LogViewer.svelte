@@ -4,6 +4,7 @@
   import { formatLogTimestamp } from "../lib/format";
   import { computeLogWindow, entryOffset, type LogEntryItem } from "../lib/logWindow.ts";
   import { app, type DockStatus } from "../lib/store.svelte";
+  import Select from "./Select.svelte";
 
   let {
     context,
@@ -351,27 +352,29 @@
     {:else}
       <label>
         Container
-        <select bind:value={container}>
-          {#each containers as c (c.name)}
-            <option value={c.name}>{c.name}{c.type !== "main" ? ` (${c.type})` : ""}</option>
-          {/each}
-        </select>
+        <Select
+          ariaLabel="Container"
+          bind:value={container}
+          options={containers.map((c) => ({ value: c.name, label: `${c.name}${c.type !== "main" ? ` (${c.type})` : ""}` }))}
+        />
       </label>
     {/if}
     <label>
       Tail
-      <select
+      <Select
+        ariaLabel="Tail lines"
         value={tailLines}
-        onchange={(e) => {
-          tailLines = Number(e.currentTarget.value);
-          app.saveSettings({ logTailLines: tailLines });
+        options={[
+          { value: 100, label: "100" },
+          { value: 500, label: "500" },
+          { value: 2000, label: "2000" },
+          { value: 5000, label: "5000" },
+        ]}
+        onchange={(v) => {
+          tailLines = v;
+          app.saveSettings({ logTailLines: v });
         }}
-      >
-        <option value={100}>100</option>
-        <option value={500}>500</option>
-        <option value={2000}>2000</option>
-        <option value={5000}>5000</option>
-      </select>
+      />
     </label>
     <label class="check">
       <input

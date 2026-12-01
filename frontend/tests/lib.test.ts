@@ -97,6 +97,18 @@ test("buildResourceMeter computes request marks and color thresholds", () => {
 
   const bad = buildResourceMeter("cpu", 960, "500m", "1");
   assert.equal(bad.tone, "bad");
+
+  const noMetrics = buildResourceMeter("cpu", null, "100m", "500m", false);
+  assert.equal(noMetrics.showBar, false);
+  assert.equal(noMetrics.plainText, "req 100m / lim 500m");
+
+  const noMetricsReqOnly = buildResourceMeter("memory", null, "128Mi", null, false);
+  assert.equal(noMetricsReqOnly.showBar, false);
+  assert.equal(noMetricsReqOnly.plainText, "req 128Mi");
+
+  const noMetricsEmpty = buildResourceMeter("cpu", null, null, null, false);
+  assert.equal(noMetricsEmpty.showBar, false);
+  assert.equal(noMetricsEmpty.plainText, "N/A");
 });
 
 test("measureTextWidth caches and clears cleanly", () => {

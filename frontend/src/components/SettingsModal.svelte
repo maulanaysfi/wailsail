@@ -3,8 +3,19 @@
   import { errorMessage } from "../lib/api";
   import { formatLogTimestamp, timezoneOptions } from "../lib/format";
   import { APP_VERSION, app, scaleOptions } from "../lib/store.svelte";
+  import Select from "./Select.svelte";
 
   const timezones = timezoneOptions();
+  const tzOptions = $derived(
+    app.settings.logTimezone && !timezones.some((z) => z.value === app.settings.logTimezone)
+      ? [{ value: app.settings.logTimezone, label: app.settings.logTimezone }, ...timezones]
+      : timezones,
+  );
+  const ctxOptions = $derived(
+    app.contexts.length === 0
+      ? [{ value: "", label: "No contexts" }]
+      : app.contexts.map((c) => ({ value: c.name, label: c.name })),
+  );
 
   let draft = $state("");
   let busy = $state(false);
@@ -113,19 +124,13 @@
       <h4>Logs</h4>
       <div class="row">
         <span class="label">Timezone</span>
-        <select
+        <Select
           class="tz-select"
-          aria-label="Log timestamp timezone"
+          ariaLabel="Log timestamp timezone"
           value={app.settings.logTimezone || "local"}
-          onchange={(e) => app.saveSettings({ logTimezone: e.currentTarget.value })}
-        >
-          {#if app.settings.logTimezone && !timezones.some((z) => z.value === app.settings.logTimezone)}
-            <option value={app.settings.logTimezone}>{app.settings.logTimezone}</option>
-          {/if}
-          {#each timezones as tz (tz.value)}
-            <option value={tz.value}>{tz.label}</option>
-          {/each}
-        </select>
+          options={tzOptions}
+          onchange={(v) => app.saveSettings({ logTimezone: v })}
+        />
         <span class="hint mono">{formatLogTimestamp(new Date(app.now).toISOString(), app.settings.logTimezone)}</span>
       </div>
     </section>
@@ -134,17 +139,15 @@
       <h4>Kubeconfig</h4>
       <div class="row">
         <label class="label" for="ctx-select">Context</label>
-        <select
+        <Select
           id="ctx-select"
           class="ctx-select"
+          ariaLabel="Context"
           value={app.context}
-          onchange={(e) => app.selectContext(e.currentTarget.value)}
-        >
-          {#if app.contexts.length === 0}<option value="">No contexts</option>{/if}
-          {#each app.contexts as c (c.name)}
-            <option value={c.name}>{c.name}</option>
-          {/each}
-        </select>
+          options={ctxOptions}
+          disabled={app.contexts.length === 0}
+          onchange={(v) => app.selectContext(v)}
+        />
       </div>
       <p class="hint">
         Files are merged in order; folders are scanned for kubeconfig files. <code>~</code> and environment variables are
@@ -304,8 +307,8 @@
   .grow {
     flex: 1;
   }
-  .ctx-select,
-  .tz-select {
+  .row :global(.ctx-select),
+  .row :global(.tz-select) {
     max-width: 240px;
   }
   .mono {
