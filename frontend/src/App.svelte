@@ -108,7 +108,9 @@
         <div class="main-split" class:hidden-pane={!!app.activeTab}>
           {#if app.current}
             <ResourceTable active={!app.activeTab} />
-          {:else if !app.resourcesLoading}
+          {:else if app.resourcesLoading}
+            <p class="loading-state">Loading…</p>
+          {:else}
             <p class="placeholder">
               {app.connectionError ? `Disconnected from ${app.context || "cluster"}.` : "Select a context to browse resources."}
             </p>
@@ -318,7 +320,9 @@
   .hidden-pane {
     display: none;
   }
-  .placeholder {
+  .placeholder,
+  .main-split > :global(.loading-state) {
+    grid-column: 1 / -1;
     margin: auto;
     color: var(--muted);
   }

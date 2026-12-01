@@ -79,7 +79,7 @@
         />
       {:else}
         {#await loadTerminalView()}
-          <p class="muted loading-term">Loading terminal…</p>
+          <p class="loading-state">Loading terminal…</p>
         {:then mod}
           {@const TerminalView = mod.default}
           <TerminalView
@@ -207,7 +207,6 @@
   .body.hidden {
     display: none;
   }
-  .loading-term,
   .loading-err {
     margin: var(--space-3);
   }

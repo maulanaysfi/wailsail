@@ -611,7 +611,7 @@
       </tbody>
     </table>
     {#if loading}
-      <p class="empty">Loading…</p>
+      <div class="table-loading"><p class="loading-state">Loading…</p></div>
     {:else if view.length === 0}
       <p class="empty">{filter ? "No matches" : hasError ? "Unable to load resources" : "No resources"}</p>
     {/if}
@@ -802,5 +802,13 @@
     text-align: center;
     color: var(--muted);
     margin-top: var(--space-6);
+  }
+  .table-loading {
+    position: absolute;
+    inset: var(--control-h) 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
   }
 </style>

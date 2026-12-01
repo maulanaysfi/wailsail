@@ -224,6 +224,15 @@ textarea:focus {
   color: var(--bad);
   background: color-mix(in srgb, var(--bad) 10%, transparent);
 }
+.loading-state {
+  margin: auto;
+  color: var(--muted);
+  opacity: 0.6;
+  font-weight: 400;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 .tone-ok {
   color: var(--ok);

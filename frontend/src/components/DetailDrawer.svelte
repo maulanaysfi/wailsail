@@ -632,7 +632,7 @@
           {copyBtn}
         />
       {:else if loading && !obj}
-        <p class="empty">Loading…</p>
+        <p class="loading-state">Loading…</p>
       {:else if !obj && error}
         <p class="empty">Unable to load {sel.type.kind} details.</p>
       {:else if obj}
@@ -919,7 +919,11 @@
       <span class="grow"></span>
       {@render copyBtn(helmDetail?.manifest ?? "", "helm:manifest", "rendered manifest")}
     </div>
-    <YamlEditor readonly value={helmDetail?.manifest ?? ""} placeholder={loading ? "Loading…" : "No manifest."} />
+    {#if loading && !helmDetail}
+      <p class="loading-state">Loading…</p>
+    {:else}
+      <YamlEditor readonly value={helmDetail?.manifest ?? ""} placeholder="No manifest." />
+    {/if}
   {:else}
     <div class="yaml-bar">
       {#if isHelmRelease}
@@ -940,13 +944,15 @@
         isHelmRelease ? (helmUserOnly ? "user values" : "merged values") : neat ? "neated YAML" : "raw YAML",
       )}
     </div>
-    {#if editing}
-      <YamlEditor bind:value={draft} onkeydown={onKey} placeholder={loading ? "Loading…" : ""} />
+    {#if loading && !(isHelmRelease ? helmDetail : yaml)}
+      <p class="loading-state">Loading…</p>
+    {:else if editing}
+      <YamlEditor bind:value={draft} onkeydown={onKey} placeholder="" />
     {:else}
       <YamlEditor
         readonly
         value={activeYaml}
-        placeholder={loading ? "Loading…" : isHelmRelease ? "# No user-supplied values" : ""}
+        placeholder={isHelmRelease ? "# No user-supplied values" : ""}
       />
     {/if}
   {/if}
