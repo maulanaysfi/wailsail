@@ -118,3 +118,20 @@ func TestManagerSetKubeconfigPaths(t *testing.T) {
 		t.Fatalf("SetKubeconfigPaths did not increment gen: %d -> %d", g1, m.gen)
 	}
 }
+
+func TestManagerForSetsDialTimeout(t *testing.T) {
+	t.Setenv("KUBECONFIG", "")
+	root := t.TempDir()
+	path := filepath.Join(root, "cfg.yaml")
+	writeFile(t, path, kubeconfigYAML("one"))
+
+	m := NewManager()
+	m.SetKubeconfigPaths([]string{path})
+	c, err := m.For("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Config.Dial == nil {
+		t.Fatal("expected Manager.For to set a bounded Dial function")
+	}
+}

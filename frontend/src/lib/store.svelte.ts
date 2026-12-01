@@ -571,7 +571,7 @@ class AppState {
     } catch (e) {
       this.toast(`Could not apply kubeconfig paths: ${errorMessage(e)}`, "error");
     }
-    await this.reloadContexts();
+    await this.reloadContexts({ connectAsync: true });
   }
 
   addKubeconfigPath(path: string) {
@@ -590,16 +590,18 @@ class AppState {
   }
 
   /** Re-read contexts after the kubeconfig sources changed. */
-  async reloadContexts() {
+  async reloadContexts(opts?: { connectAsync?: boolean }) {
     const prev = this.context;
     const prevResKey = this.current ? resourceKey(this.current) : "";
     const prevSelection = this.selection;
+    this.#hydrateSeq++;
     this.context = "";
     this.current = null;
     this.selection = null;
     this.resources = [];
     this.namespaces = [];
     this.serverVersion = "";
+    this.resourcesLoading = false;
     this.#connToastDismissedText = "";
     this.#setConnectionError("");
     try {
@@ -612,14 +614,17 @@ class AppState {
     const names = this.contexts.map((c) => c.name);
     const pick = names.includes(prev) ? prev : (this.contexts.find((c) => c.current)?.name ?? names[0] ?? "");
     if (pick) {
-      await this.selectContext(pick, {
+      const connect = this.selectContext(pick, {
         preserveResourceKey: prevResKey,
         preserveSelection: pick === prev ? prevSelection : null,
         preserveTabs: pick === prev,
       });
+      if (!opts?.connectAsync) await connect;
     } else {
       this.pageTabs = [];
       this.activePageTab = null;
+      this.#tabViewState.clear();
+      this.#refreshClusterStatus();
     }
   }
 

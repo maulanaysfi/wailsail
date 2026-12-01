@@ -35,6 +35,8 @@ import (
 // FieldManager is the server-side-apply manager name used by wailsail.
 const FieldManager = "wailsail"
 
+const metaRequestTimeout = 8 * time.Second
+
 // Service is the Wails-bound API for contexts, discovery and resources.
 type Service struct {
 	mgr     *Manager
@@ -108,7 +110,9 @@ func (s *Service) Namespaces(contextName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := c.Typed.CoreV1().Namespaces().List(s.baseCtx, metav1.ListOptions{})
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	list, err := c.Typed.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if apierrors.IsForbidden(err) {
 			return []string{c.DefaultNS}, nil
@@ -331,13 +335,15 @@ func (s *Service) PodMetrics(contextName, namespace string) (PodMetricsResult, e
 	if err != nil {
 		return PodMetricsResult{}, err
 	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
 	req := c.Typed.CoreV1().RESTClient().Get()
 	if namespace != "" {
 		req = req.AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces", namespace, "pods")
 	} else {
 		req = req.AbsPath("/apis/metrics.k8s.io/v1beta1/pods")
 	}
-	raw, err := req.DoRaw(s.baseCtx)
+	raw, err := req.DoRaw(ctx)
 	if err != nil {
 		return PodMetricsResult{Available: false, Metrics: map[string]ContainerMetrics{}}, nil
 	}
@@ -363,7 +369,9 @@ func parseAllPodsMetricsJSON(raw []byte) map[string]ContainerMetrics {
 	return out
 }
 
-func metricsAPIAvailable(c *Clients, ctx context.Context) bool {
+func metricsAPIAvailable(c *Clients, baseCtx context.Context) bool {
+	ctx, cancel := context.WithTimeout(baseCtx, metaRequestTimeout)
+	defer cancel()
 	_, err := c.Typed.CoreV1().RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1").DoRaw(ctx)
 	return err == nil
 }
@@ -373,9 +381,11 @@ func (s *Service) fetchObjectMetrics(c *Clients, kind, namespace, name string, o
 		return nil, false
 	}
 	if kind == "Pod" {
+		ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+		defer cancel()
 		raw, err := c.Typed.CoreV1().RESTClient().Get().
 			AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces", namespace, "pods", name).
-			DoRaw(s.baseCtx)
+			DoRaw(ctx)
 		if err != nil {
 			// Single-pod 404 may just mean the pod has not emitted its first sample yet.
 			return nil, metricsAPIAvailable(c, s.baseCtx)
@@ -393,10 +403,12 @@ func (s *Service) fetchObjectMetrics(c *Clients, kind, namespace, name string, o
 		return nil, metricsAPIAvailable(c, s.baseCtx)
 	}
 	sel := fields.SelectorFromSet(fields.Set(matchLabels)).String()
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
 	raw, err := c.Typed.CoreV1().RESTClient().Get().
 		AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces", namespace, "pods").
 		Param("labelSelector", sel).
-		DoRaw(s.baseCtx)
+		DoRaw(ctx)
 	if err != nil {
 		return nil, false
 	}

@@ -153,6 +153,75 @@ test("specs helpers extract Service, Deployment, and Pod container summaries", (
   assert.equal(containers.length, 1);
   assert.equal(containers[0].state, "Running (Ready)");
   assert.equal(containers[0].cpu.usedPct, 50);
+
+  const depRows = buildSpecRows("Deployment", {
+    spec: {
+      replicas: 2,
+      paused: true,
+      progressDeadlineSeconds: 600,
+      strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: "25%", maxUnavailable: 0 } },
+      template: {
+        spec: {
+          serviceAccountName: "web-sa",
+          priorityClassName: "high-priority",
+          runtimeClassName: "kata",
+          schedulerName: "default-scheduler",
+          dnsPolicy: "ClusterFirst",
+          terminationGracePeriodSeconds: 45,
+          hostNetwork: true,
+          securityContext: { runAsNonRoot: true, fsGroup: 1000, seccompProfile: { type: "RuntimeDefault" } },
+          imagePullSecrets: [{ name: "regcred" }],
+          nodeSelector: { disktype: "ssd", zone: "us-east-1a" },
+          tolerations: [
+            { key: "dedicated", operator: "Equal", value: "web", effect: "NoSchedule" },
+            { key: "node.kubernetes.io/not-ready", operator: "Exists", effect: "NoExecute", tolerationSeconds: 300 },
+          ],
+          affinity: {
+            nodeAffinity: {
+              requiredDuringSchedulingIgnoredDuringExecution: {
+                nodeSelectorTerms: [{ matchExpressions: [{ key: "arch", operator: "In", values: ["amd64"] }] }],
+              },
+            },
+            podAntiAffinity: {
+              preferredDuringSchedulingIgnoredDuringExecution: [
+                {
+                  weight: 100,
+                  podAffinityTerm: {
+                    topologyKey: "kubernetes.io/hostname",
+                    labelSelector: { matchLabels: { app: "web" } },
+                  },
+                },
+              ],
+            },
+          },
+          topologySpreadConstraints: [
+            {
+              maxSkew: 1,
+              topologyKey: "topology.kubernetes.io/zone",
+              whenUnsatisfiable: "DoNotSchedule",
+              labelSelector: { matchLabels: { app: "web" } },
+            },
+          ],
+          volumes: [{ name: "cfg", configMap: { name: "app-cfg" } }, { name: "tmp", emptyDir: {} }],
+        },
+      },
+    },
+    status: { readyReplicas: 2, updatedReplicas: 2, availableReplicas: 2 },
+  });
+  const byLabel = new Map(depRows.map((r) => [r.label, r]));
+  assert.equal(byLabel.get("Strategy")?.value, "RollingUpdate");
+  assert.equal(byLabel.get("Paused")?.value, "Yes");
+  assert.equal(byLabel.get("Progress deadline")?.value, "600s");
+  assert.equal(byLabel.get("Service account")?.value, "web-sa");
+  assert.equal(byLabel.get("Node selector")?.value, "disktype=ssd, zone=us-east-1a");
+  assert.match(byLabel.get("Tolerations")?.value ?? "", /dedicated=web:NoSchedule/);
+  assert.match(byLabel.get("Tolerations")?.value ?? "", /300s/);
+  assert.match(byLabel.get("Affinity")?.value ?? "", /node required: arch In \(amd64\)/);
+  assert.match(byLabel.get("Affinity")?.value ?? "", /anti-pod preferred\(100\)/);
+  assert.match(byLabel.get("Topology spread")?.value ?? "", /maxSkew=1 topology\.kubernetes\.io\/zone/);
+  assert.equal(byLabel.get("Security context")?.value, "runAsNonRoot=true, fsGroup=1000, seccomp=RuntimeDefault");
+  assert.equal(byLabel.get("Volumes")?.value, "cfg (cm:app-cfg), tmp (emptyDir)");
+  assert.equal(byLabel.get("Host access")?.tone, "warn");
 });
 
 test("tokenizeYaml preserves exact source text and highlights Kubernetes YAML tokens", () => {

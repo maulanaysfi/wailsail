@@ -8,7 +8,7 @@ import {
   type SelectorChip,
   type SelectorGroup,
 } from "./crdSpecs.ts";
-import { buildResourceMeter, toneFor, type ResourceMeter } from "./format.ts";
+import { buildResourceMeter, isPlainObject, toneFor, type ResourceMeter } from "./format.ts";
 
 export { buildSelectorGroups, type KV, type SelectorChip, type SelectorGroup };
 
@@ -24,6 +24,187 @@ export interface ContainerSummary {
   memory: ResourceMeter;
 }
 
+function formatLabelSelector(sel: unknown): string {
+  if (!isPlainObject(sel)) return "";
+  const parts: string[] = [];
+  if (isPlainObject(sel.matchLabels)) {
+    for (const [k, v] of Object.entries(sel.matchLabels)) {
+      parts.push(`${k}=${v}`);
+    }
+  }
+  if (Array.isArray(sel.matchExpressions)) {
+    for (const e of sel.matchExpressions) {
+      if (!isPlainObject(e) || !e.key) continue;
+      const vals = Array.isArray(e.values) && e.values.length ? ` (${e.values.join(",")})` : "";
+      parts.push(`${e.key} ${e.operator ?? "In"}${vals}`);
+    }
+  }
+  return parts.join(", ");
+}
+
+function formatNodeSelectorTerms(terms: unknown): string {
+  if (!Array.isArray(terms)) return "";
+  return terms
+    .map((term) => {
+      if (!isPlainObject(term)) return "";
+      const exprs = [
+        ...(Array.isArray(term.matchExpressions) ? term.matchExpressions : []),
+        ...(Array.isArray(term.matchFields) ? term.matchFields : []),
+      ]
+        .filter((e) => isPlainObject(e) && e.key)
+        .map((e) => {
+          const vals = Array.isArray(e.values) && e.values.length ? ` (${e.values.join(",")})` : "";
+          return `${e.key} ${e.operator ?? "In"}${vals}`;
+        });
+      return exprs.join(" & ");
+    })
+    .filter(Boolean)
+    .join(" | ");
+}
+
+function formatToleration(t: unknown): string {
+  if (!isPlainObject(t)) return "";
+  const key = t.key ? String(t.key) : "*";
+  const op = String(t.operator ?? (t.value !== undefined ? "Equal" : "Exists"));
+  const head = op === "Exists" ? (t.key ? `${key} (Exists)` : "* (Exists)") : `${key}=${t.value ?? ""}`;
+  const effect = t.effect ? `:${t.effect}` : "";
+  const ttl = t.tolerationSeconds !== undefined ? ` (${t.tolerationSeconds}s)` : "";
+  return `${head}${effect}${ttl}`;
+}
+
+function formatAffinity(aff: unknown): string[] {
+  if (!isPlainObject(aff)) return [];
+  const out: string[] = [];
+  const na = aff.nodeAffinity;
+  if (isPlainObject(na)) {
+    const reqSpec = na.requiredDuringSchedulingIgnoredDuringExecution;
+    const req = isPlainObject(reqSpec) ? formatNodeSelectorTerms(reqSpec.nodeSelectorTerms) : "";
+    if (req) out.push(`node required: ${req}`);
+    if (Array.isArray(na.preferredDuringSchedulingIgnoredDuringExecution)) {
+      for (const p of na.preferredDuringSchedulingIgnoredDuringExecution) {
+        if (!isPlainObject(p)) continue;
+        const pref = formatNodeSelectorTerms(p.preference ? [p.preference] : []);
+        if (pref) out.push(`node preferred(${p.weight ?? "?"}): ${pref}`);
+      }
+    }
+  }
+  const addPodAffinity = (label: string, sec: unknown) => {
+    if (!isPlainObject(sec)) return;
+    if (Array.isArray(sec.requiredDuringSchedulingIgnoredDuringExecution)) {
+      for (const t of sec.requiredDuringSchedulingIgnoredDuringExecution) {
+        if (!isPlainObject(t)) continue;
+        const sel = formatLabelSelector(t.labelSelector);
+        out.push(`${label} required (topo=${t.topologyKey ?? "?"}${sel ? `, ${sel}` : ""})`);
+      }
+    }
+    if (Array.isArray(sec.preferredDuringSchedulingIgnoredDuringExecution)) {
+      for (const p of sec.preferredDuringSchedulingIgnoredDuringExecution) {
+        if (!isPlainObject(p) || !isPlainObject(p.podAffinityTerm)) continue;
+        const t = p.podAffinityTerm;
+        const sel = formatLabelSelector(t.labelSelector);
+        out.push(`${label} preferred(${p.weight ?? "?"}) (topo=${t.topologyKey ?? "?"}${sel ? `, ${sel}` : ""})`);
+      }
+    }
+  };
+  addPodAffinity("pod", aff.podAffinity);
+  addPodAffinity("anti-pod", aff.podAntiAffinity);
+  return out;
+}
+
+function formatTopologySpread(constraints: unknown): string[] {
+  if (!Array.isArray(constraints)) return [];
+  return constraints
+    .filter(isPlainObject)
+    .map((c) => {
+      const sel = formatLabelSelector(c.labelSelector);
+      const skew = c.maxSkew !== undefined ? `maxSkew=${c.maxSkew} ` : "";
+      const when = c.whenUnsatisfiable ? ` (${c.whenUnsatisfiable})` : "";
+      return `${skew}${c.topologyKey ?? "?"}${when}${sel ? ` [${sel}]` : ""}`;
+    });
+}
+
+function formatPodSecurityContext(sc: unknown): string {
+  if (!isPlainObject(sc)) return "";
+  const parts: string[] = [];
+  if (sc.runAsNonRoot !== undefined) parts.push(`runAsNonRoot=${sc.runAsNonRoot}`);
+  if (sc.runAsUser !== undefined) parts.push(`runAsUser=${sc.runAsUser}`);
+  if (sc.runAsGroup !== undefined) parts.push(`runAsGroup=${sc.runAsGroup}`);
+  if (sc.fsGroup !== undefined) parts.push(`fsGroup=${sc.fsGroup}`);
+  if (isPlainObject(sc.seccompProfile) && sc.seccompProfile.type) {
+    parts.push(`seccomp=${sc.seccompProfile.type}`);
+  }
+  if (Array.isArray(sc.supplementalGroups) && sc.supplementalGroups.length) {
+    parts.push(`supplementalGroups=[${sc.supplementalGroups.join(",")}]`);
+  }
+  return parts.join(", ");
+}
+
+function formatVolumes(vols: unknown): string[] {
+  if (!Array.isArray(vols)) return [];
+  return vols
+    .filter((v) => isPlainObject(v) && v.name)
+    .map((v) => {
+      if (isPlainObject(v.configMap)) return `${v.name} (cm:${v.configMap.name ?? "?"})`;
+      if (isPlainObject(v.secret)) return `${v.name} (secret:${v.secret.secretName ?? "?"})`;
+      if (isPlainObject(v.persistentVolumeClaim)) return `${v.name} (pvc:${v.persistentVolumeClaim.claimName ?? "?"})`;
+      if (isPlainObject(v.emptyDir)) return `${v.name} (emptyDir${v.emptyDir.medium ? `:${v.emptyDir.medium}` : ""})`;
+      if (isPlainObject(v.hostPath)) return `${v.name} (hostPath:${v.hostPath.path ?? "?"})`;
+      const srcKey = Object.keys(v).find((k) => k !== "name");
+      return srcKey ? `${v.name} (${srcKey})` : String(v.name);
+    });
+}
+
+function appendPodTemplateSpecRows(b: ReturnType<typeof createKvBuilder>, podSpec: Record<string, any> | null) {
+  if (!isPlainObject(podSpec)) return;
+  const add = b.add;
+  if (!b.hasLabel("Service account")) {
+    add("Service account", podSpec.serviceAccountName ?? podSpec.serviceAccount, { mono: true, copy: true });
+  }
+  if (!b.hasLabel("Restart policy")) add("Restart policy", podSpec.restartPolicy);
+  if (!b.hasLabel("Priority class")) add("Priority class", podSpec.priorityClassName, { mono: true });
+  add("Runtime class", podSpec.runtimeClassName, { mono: true });
+  add("Scheduler", podSpec.schedulerName, { mono: true });
+  add("DNS policy", podSpec.dnsPolicy);
+  if (podSpec.terminationGracePeriodSeconds !== undefined) {
+    add("Termination grace", `${podSpec.terminationGracePeriodSeconds}s`);
+  }
+  const hostFlags = [
+    podSpec.hostNetwork ? "hostNetwork" : "",
+    podSpec.hostPID ? "hostPID" : "",
+    podSpec.hostIPC ? "hostIPC" : "",
+  ].filter(Boolean);
+  if (hostFlags.length) {
+    add("Host access", hostFlags.join(", "), { tone: "warn", mono: true });
+  }
+  add("Security context", formatPodSecurityContext(podSpec.securityContext), { mono: true });
+  if (Array.isArray(podSpec.imagePullSecrets) && podSpec.imagePullSecrets.length) {
+    b.addList(
+      "Image pull secrets",
+      podSpec.imagePullSecrets.map((s: any) => String(s?.name ?? "")).filter(Boolean),
+      { mono: true, copy: true },
+    );
+  }
+  if (isPlainObject(podSpec.nodeSelector)) {
+    const pairs = Object.entries(podSpec.nodeSelector).map(([k, v]) => `${k}=${v}`);
+    b.addList("Node selector", pairs, { mono: true, copy: true });
+  }
+  if (Array.isArray(podSpec.tolerations) && podSpec.tolerations.length) {
+    b.addList("Tolerations", podSpec.tolerations.map(formatToleration), { mono: true, separator: "; " });
+  }
+  const aff = formatAffinity(podSpec.affinity);
+  if (aff.length) {
+    b.addList("Affinity", aff, { mono: true, separator: "; " });
+  }
+  const spread = formatTopologySpread(podSpec.topologySpreadConstraints);
+  if (spread.length) {
+    b.addList("Topology spread", spread, { mono: true, separator: "; " });
+  }
+  const vols = formatVolumes(podSpec.volumes);
+  if (vols.length) {
+    b.addList("Volumes", vols, { mono: true, separator: ", " });
+  }
+}
+
 /** Build Overview "Specification & status" rows for a Kubernetes object. */
 export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV[] {
   if (!obj) return [];
@@ -36,19 +217,28 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
     const desired = spec.replicas ?? 1;
     const ready = status.readyReplicas ?? 0;
     const updated = status.updatedReplicas ?? 0;
-    const available = status.availableReplicas ?? 0;
-    add("Replicas", `${ready}/${desired} ready (${updated} updated, ${available} available)`, {
+    const available = status.availableReplicas ?? status.currentReplicas ?? 0;
+    const availLabel = kind === "StatefulSet" && status.availableReplicas === undefined ? "current" : "available";
+    add("Replicas", `${ready}/${desired} ready (${updated} updated, ${available} ${availLabel})`, {
       tone: ready === desired ? "ok" : "warn",
     });
+    if (spec.paused) add("Paused", "Yes", { tone: "warn" });
     add("Strategy", spec.strategy?.type ?? spec.updateStrategy?.type);
-    if (spec.strategy?.rollingUpdate) {
-      const ru = spec.strategy.rollingUpdate;
-      add("Rolling update", `maxSurge=${ru.maxSurge ?? "—"}, maxUnavailable=${ru.maxUnavailable ?? "—"}`, { mono: true });
+    const ru = spec.strategy?.rollingUpdate ?? spec.updateStrategy?.rollingUpdate;
+    if (isPlainObject(ru)) {
+      const parts = [
+        ru.maxSurge !== undefined ? `maxSurge=${ru.maxSurge}` : "",
+        ru.maxUnavailable !== undefined ? `maxUnavailable=${ru.maxUnavailable}` : "",
+        ru.partition !== undefined ? `partition=${ru.partition}` : "",
+      ].filter(Boolean);
+      if (parts.length) add("Rolling update", parts.join(", "), { mono: true });
     }
     add("Service name", spec.serviceName, { mono: true, copy: true });
     add("Pod management", spec.podManagementPolicy);
     add("Min ready seconds", spec.minReadySeconds);
+    if (spec.progressDeadlineSeconds !== undefined) add("Progress deadline", `${spec.progressDeadlineSeconds}s`);
     add("Revision history limit", spec.revisionHistoryLimit);
+    appendPodTemplateSpecRows(b, spec.template?.spec);
   } else if (kind === "DaemonSet") {
     const desired = status.desiredNumberScheduled ?? 0;
     const current = status.currentNumberScheduled ?? 0;
@@ -59,6 +249,17 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
       tone: ready === desired && desired > 0 ? "ok" : "warn",
     });
     add("Update strategy", spec.updateStrategy?.type);
+    const ru = spec.updateStrategy?.rollingUpdate;
+    if (isPlainObject(ru)) {
+      const parts = [
+        ru.maxUnavailable !== undefined ? `maxUnavailable=${ru.maxUnavailable}` : "",
+        ru.maxSurge !== undefined ? `maxSurge=${ru.maxSurge}` : "",
+      ].filter(Boolean);
+      if (parts.length) add("Rolling update", parts.join(", "), { mono: true });
+    }
+    add("Min ready seconds", spec.minReadySeconds);
+    add("Revision history limit", spec.revisionHistoryLimit);
+    appendPodTemplateSpecRows(b, spec.template?.spec);
   } else if (kind === "Pod") {
     add("Phase", status.phase, { tone: toneFor(status.phase ?? "") });
     add("Reason", status.reason);
@@ -68,7 +269,8 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
     add("Host IP", status.hostIP, { mono: true, copy: true });
     add("Service account", spec.serviceAccountName, { mono: true, copy: true });
     add("Restart policy", spec.restartPolicy);
-    add("Priority class", spec.priorityClassName);
+    add("Priority class", spec.priorityClassName, { mono: true });
+    appendPodTemplateSpecRows(b, spec);
   } else if (kind === "Service") {
     add("Type", spec.type);
     add("Cluster IP", spec.clusterIP, { mono: true, copy: true });
@@ -106,16 +308,31 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
       add("Rules", rules.join("; "), { mono: true, copy: true });
     }
   } else if (kind === "Job" || kind === "CronJob") {
+    const jobSpec = (kind === "CronJob" ? (spec.jobTemplate?.spec ?? {}) : spec) as Record<string, any>;
     add("Schedule", spec.schedule, { mono: true, copy: true });
+    add("Timezone", spec.timeZone, { mono: true });
     if (spec.suspend !== undefined) add("Suspend", String(spec.suspend));
     add("Concurrency policy", spec.concurrencyPolicy);
-    add("Completions", spec.completions);
-    add("Parallelism", spec.parallelism);
-    add("Backoff limit", spec.backoffLimit);
+    if (spec.startingDeadlineSeconds !== undefined) add("Starting deadline", `${spec.startingDeadlineSeconds}s`);
+    if (kind === "CronJob" && (spec.successfulJobsHistoryLimit !== undefined || spec.failedJobsHistoryLimit !== undefined)) {
+      add(
+        "History limit",
+        `success=${spec.successfulJobsHistoryLimit ?? "—"}, failed=${spec.failedJobsHistoryLimit ?? "—"}`,
+        { mono: true },
+      );
+    }
+    add("Completions", jobSpec.completions);
+    add("Parallelism", jobSpec.parallelism);
+    add("Completion mode", jobSpec.completionMode);
+    add("Backoff limit", jobSpec.backoffLimit);
+    if (jobSpec.activeDeadlineSeconds !== undefined) add("Active deadline", `${jobSpec.activeDeadlineSeconds}s`);
+    if (jobSpec.ttlSecondsAfterFinished !== undefined) add("TTL after finished", `${jobSpec.ttlSecondsAfterFinished}s`);
     if (status.active !== undefined || status.succeeded !== undefined || status.failed !== undefined) {
       add("Job status", `active=${status.active ?? 0}, succeeded=${status.succeeded ?? 0}, failed=${status.failed ?? 0}`);
     }
     add("Last schedule", status.lastScheduleTime);
+    add("Last successful", status.lastSuccessfulTime);
+    appendPodTemplateSpecRows(b, jobSpec.template?.spec);
   } else if (kind === "PersistentVolumeClaim" || kind === "PersistentVolume") {
     add("Phase", status.phase, { tone: toneFor(status.phase ?? "") });
     add("Storage class", spec.storageClassName, { mono: true, copy: true });

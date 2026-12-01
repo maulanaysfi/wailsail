@@ -4,6 +4,7 @@ package kube
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/discovery"
@@ -213,6 +215,13 @@ func (m *Manager) For(contextName string) (*Clients, error) {
 	cfg.QPS = 50
 	cfg.Burst = 100
 	cfg.UserAgent = "wailsail"
+	if cfg.Dial == nil && cfg.Transport == nil {
+		// Bound TCP connect latency for unreachable clusters without capping long-lived watch/exec streams.
+		cfg.Dial = (&net.Dialer{
+			Timeout:   8 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext
+	}
 
 	ns, _, err := cc.Namespace()
 	if err != nil || ns == "" {
