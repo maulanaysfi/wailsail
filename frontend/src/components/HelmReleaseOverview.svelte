@@ -36,7 +36,7 @@
 </script>
 
 {#if loading && !detail}
-  <p class="empty">Loading…</p>
+  <p class="loading-state">Loading…</p>
 {:else if detail}
   {@const fullChart = detail.chartVersion ? `${detail.chart}-${detail.chartVersion}` : detail.chart}
   <section class="section">
@@ -160,11 +160,6 @@
 {/if}
 
 <style>
-  .empty {
-    color: var(--muted);
-    text-align: center;
-    margin-top: var(--space-4);
-  }
   .revisions-table .col-rev-num {
     width: 44px;
     white-space: nowrap;

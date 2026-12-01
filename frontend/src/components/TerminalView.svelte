@@ -4,7 +4,8 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import { Exec, Kube, newStreamId, on, topics, errorMessage, type ContainerInfo, type ExecEvent } from "../lib/api";
-  import type { DockStatus } from "../lib/store.svelte";
+  import { app, type DockStatus } from "../lib/store.svelte";
+  import Select from "./Select.svelte";
 
   let {
     context,
@@ -24,9 +25,17 @@
   let container = $state(untrack(() => initialContainer));
   let shell = $state("");
   let exited = $state(false);
-  let error = $state("");
+  let lastExecErr = "";
   let reconnectNonce = $state(0);
   let hostEl: HTMLDivElement | undefined = $state();
+
+  function reportExecError(err: unknown) {
+    const msg = errorMessage(err);
+    if (msg && msg !== lastExecErr) {
+      lastExecErr = msg;
+      app.toast(msg, "error", { key: `exec:${context}:${namespace}:${pod}:${container}` });
+    }
+  }
 
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
@@ -64,7 +73,7 @@
         }
       })
       .catch((e) => {
-        error = errorMessage(e);
+        reportExecError(e);
         onStatus?.("disconnected");
       });
 
@@ -84,7 +93,7 @@
     if (!c || !term) return;
     untrack(() => {
       exited = false;
-      error = "";
+      lastExecErr = "";
       onStatus?.("connecting");
     });
     term.reset();
@@ -93,7 +102,10 @@
     const id = newStreamId();
     activeSession = id;
     const off = on<ExecEvent>(topics.exec(id), (ev) => {
-      if (ev.connected) onStatus?.("connected");
+      if (ev.connected) {
+        lastExecErr = "";
+        onStatus?.("connected");
+      }
       if (ev.data) {
         onStatus?.("connected");
         const bin = atob(ev.data);
@@ -102,7 +114,7 @@
         term?.write(bytes);
       }
       if (ev.error) {
-        error = ev.error;
+        reportExecError(ev.error);
         onStatus?.("disconnected");
       }
       if (ev.exited) {
@@ -115,7 +127,7 @@
     Exec.Start(ctx, ns, p, c, cmd, term.cols || 80, term.rows || 24, id)
       .then(() => term?.focus())
       .catch((e) => {
-        error = errorMessage(e);
+        reportExecError(e);
         exited = true;
         onStatus?.("disconnected");
       });
@@ -131,25 +143,28 @@
   <div class="bar">
     <label>
       Container
-      <select bind:value={container}>
-        {#each containers as c (c.name)}
-          <option value={c.name}>{c.name}{c.type !== "main" ? ` (${c.type})` : ""}</option>
-        {/each}
-      </select>
+      <Select
+        ariaLabel="Container"
+        bind:value={container}
+        options={containers.map((c) => ({ value: c.name, label: `${c.name}${c.type !== "main" ? ` (${c.type})` : ""}` }))}
+      />
     </label>
     <label>
       Shell
-      <select bind:value={shell}>
-        <option value="">auto (bash / sh)</option>
-        <option value="/bin/bash">/bin/bash</option>
-        <option value="/bin/sh">/bin/sh</option>
-        <option value="/bin/ash">/bin/ash</option>
-      </select>
+      <Select
+        ariaLabel="Shell"
+        bind:value={shell}
+        options={[
+          { value: "", label: "auto (bash / sh)" },
+          { value: "/bin/bash", label: "/bin/bash" },
+          { value: "/bin/sh", label: "/bin/sh" },
+          { value: "/bin/ash", label: "/bin/ash" },
+        ]}
+      />
     </label>
     <button onclick={() => reconnectNonce++} title="Reconnect interactive shell session">Reconnect</button>
     {#if exited}<span class="pill">exited</span>{/if}
   </div>
-  {#if error}<div class="banner error">{error}</div>{/if}
   <div class="host" bind:this={hostEl}></div>
 </div>
 
@@ -179,8 +194,5 @@
     min-height: 0;
     padding: var(--space-1) var(--space-2);
     background: #0f1117;
-  }
-  .banner {
-    margin: var(--space-2) var(--space-3) 0;
   }
 </style>

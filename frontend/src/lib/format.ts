@@ -136,6 +136,7 @@ export interface ResourceMeter {
   label: string;
   showBar: boolean;
   usedText: string;
+  plainText: string;
   requestText: string;
   limitText: string;
   scaleMaxText: string;
@@ -149,6 +150,7 @@ export interface ResourceMeter {
 /**
  * Compute container resource progress bar geometry and colour thresholds:
  * - No request and no limit -> plain text of current usage (no progress bar).
+ * - Metrics unavailable -> hide bar and show Request/Limit summary or N/A.
  * - Request defined, no limit -> vertical line mark at 25% (100% track = 4x request).
  * - Limit defined, no request -> track = limit, no vertical line mark.
  * - Both request and limit defined -> track = limit, vertical line mark at (request / limit)%.
@@ -159,6 +161,7 @@ export function buildResourceMeter(
   usedVal: number | null | undefined,
   reqRaw?: string | null,
   limRaw?: string | null,
+  metricsAvailable = true,
 ): ResourceMeter {
   const parse = kind === "cpu" ? parseCPUMilli : parseMemoryBytes;
   const fmt = kind === "cpu" ? formatCPUMilli : formatMemoryBytes;
@@ -172,12 +175,22 @@ export function buildResourceMeter(
   const usedText = hasUsed ? fmt(used) : "N/A";
   const requestText = hasReq ? (reqRaw?.trim() || fmt(req)) : "none";
   const limitText = hasLim ? (limRaw?.trim() || fmt(lim)) : "none";
+  const plainText = hasUsed
+    ? usedText
+    : !metricsAvailable && (hasReq || hasLim)
+      ? hasReq && hasLim
+        ? `req ${requestText} / lim ${limitText}`
+        : hasReq
+          ? `req ${requestText}`
+          : `lim ${limitText}`
+      : usedText;
 
-  if (!hasReq && !hasLim) {
+  if (!metricsAvailable || (!hasReq && !hasLim)) {
     return {
       label: kind === "cpu" ? "CPU" : "Memory",
       showBar: false,
       usedText,
+      plainText,
       requestText,
       limitText,
       scaleMaxText: "",
@@ -185,7 +198,7 @@ export function buildResourceMeter(
       requestMarkPct: null,
       requestMarkWarn: false,
       tone: "ok",
-      hoverText: `Used: ${usedText} / Request: none / Limit: none`,
+      hoverText: `Used: ${usedText} / Request: ${requestText} / Limit: ${limitText}`,
     };
   }
 
@@ -201,6 +214,7 @@ export function buildResourceMeter(
     label: kind === "cpu" ? "CPU" : "Memory",
     showBar: true,
     usedText,
+    plainText,
     requestText,
     limitText,
     scaleMaxText,

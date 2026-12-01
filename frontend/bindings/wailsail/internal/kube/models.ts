@@ -148,6 +148,15 @@ export interface ObjectDetail {
     "neatYaml": string;
     "events": EventInfo[] | null;
     "metrics": { [_ in string]?: ContainerMetrics } | null;
+    "metricsAvailable": boolean;
+}
+
+/**
+ * PodMetricsResult holds container metrics for pods and whether metrics.k8s.io responded.
+ */
+export interface PodMetricsResult {
+    "available": boolean;
+    "metrics": { [_ in string]?: ContainerMetrics } | null;
 }
 
 /**

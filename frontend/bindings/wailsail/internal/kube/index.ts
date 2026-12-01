@@ -16,6 +16,7 @@ export type {
     HelmReleaseDetail,
     HelmRevisionInfo,
     ObjectDetail,
+    PodMetricsResult,
     ResourceRef,
     ResourceType
 } from "./models.js";

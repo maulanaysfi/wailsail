@@ -16,6 +16,7 @@
   let scaleInput: HTMLInputElement | undefined = $state();
   let scaleValue = $state(1);
   let scaleBusy = $state(false);
+  const disconnected = $derived(!app.context || app.clusterStatus === "disconnected");
 
   $effect(() => {
     const target = app.scaleTarget;
@@ -103,21 +104,29 @@
   <div class="workspace">
     <Sidebar />
     <div class="center">
-      <div class="upper" class:full-page={!!app.activeTab}>
-        {#if app.activeTab}
-          {@const activeTab = app.activeTab}
-          <DetailDrawer sel={activeTab.selection} fullPage onClose={() => app.closePageTab(activeTab.id)} />
-        {:else}
+      <div class="upper">
+        <div class="main-split" class:hidden-pane={!!app.activeTab}>
           {#if app.current}
-            <ResourceTable />
-          {:else if !app.resourcesLoading}
+            <ResourceTable active={!app.activeTab} />
+          {:else if app.resourcesLoading}
+            <p class="loading-state">Loading…</p>
+          {:else}
             <p class="placeholder">
               {app.connectionError ? `Disconnected from ${app.context || "cluster"}.` : "Select a context to browse resources."}
             </p>
           {/if}
           {#if app.selection}
-            <DetailDrawer sel={app.selection} />
+            <DetailDrawer sel={app.selection} visible={!app.activeTab} />
           {/if}
+        </div>
+        {#if app.activeTab}
+          {@const activeTab = app.activeTab}
+          <DetailDrawer
+            sel={activeTab.selection}
+            tabId={activeTab.id}
+            fullPage
+            onClose={() => app.closePageTab(activeTab.id)}
+          />
         {/if}
       </div>
       {#if app.dock.length > 0}
@@ -253,12 +262,17 @@
     <button
       class="ghost mini"
       onclick={() => (app.showApply = true)}
-      disabled={!app.context}
-      title="Apply YAML or JSON manifest to current cluster"
+      disabled={disconnected}
+      title={disconnected ? "Disconnected from cluster" : "Apply YAML or JSON manifest to current cluster"}
     >
       Apply
     </button>
-    <button class="ghost mini" onclick={() => (app.showForwards = true)} title="Manage active local port forwards">
+    <button
+      class="ghost mini"
+      onclick={() => (app.showForwards = true)}
+      disabled={disconnected}
+      title={disconnected ? "Disconnected from cluster" : "Manage active local port forwards"}
+    >
       Forwards
     </button>
     <button
@@ -291,16 +305,24 @@
     min-height: 0;
   }
   .upper {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .main-split {
     display: grid;
     grid-template-columns: 1fr auto;
     flex: 1;
     min-width: 0;
     min-height: 0;
   }
-  .upper.full-page {
-    grid-template-columns: 1fr;
+  .hidden-pane {
+    display: none;
   }
-  .placeholder {
+  .placeholder,
+  .main-split > :global(.loading-state) {
+    grid-column: 1 / -1;
     margin: auto;
     color: var(--muted);
   }

@@ -72,7 +72,7 @@ const defaultSettings: SettingsData = {
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.3.1 (beta)";
+export const APP_VERSION = "v0.3.2 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
@@ -107,6 +107,7 @@ class AppState {
   now = $state(Date.now());
   #nav = $state<NavState>({ entries: [], index: -1 });
   #pageTabSeq = 0;
+  #tabViewState = new Map<string, { scrollTop: number; subtab?: "overview" | "yaml" | "manifest" }>();
 
   get activeTab(): PageTab | null {
     return this.activePageTab ? (this.pageTabs.find((t) => t.id === this.activePageTab) ?? null) : null;
@@ -382,6 +383,7 @@ class AppState {
     const nextIdx = tab.nav.index + delta;
     if (nextIdx < 0 || nextIdx >= tab.nav.entries.length) return;
     const nextSel = this.#resolveTabSelection(tab.nav.entries[nextIdx]) ?? tab.selection;
+    this.clearPageTabView(tab.id);
     this.pageTabs = this.pageTabs.map((t) =>
       t.id === tab.id ? { ...t, selection: nextSel, nav: { ...t.nav, index: nextIdx } } : t,
     );
@@ -448,13 +450,28 @@ class AppState {
     }
   }
 
+  getPageTabView(id: string): { scrollTop: number; subtab?: "overview" | "yaml" | "manifest" } {
+    return this.#tabViewState.get(id) ?? { scrollTop: 0 };
+  }
+
+  setPageTabView(id: string, patch: Partial<{ scrollTop: number; subtab: "overview" | "yaml" | "manifest" }>) {
+    const prev = this.#tabViewState.get(id) ?? { scrollTop: 0 };
+    this.#tabViewState.set(id, { ...prev, ...patch });
+  }
+
+  clearPageTabView(id: string) {
+    this.#tabViewState.delete(id);
+  }
+
   closePageTab(id: string) {
+    this.clearPageTabView(id);
     const next = closePageTabState(this.pageTabs, this.activePageTab, id);
     this.pageTabs = next.tabs;
     this.activePageTab = next.activeId;
   }
 
   closeAllPageTabs() {
+    this.#tabViewState.clear();
     this.pageTabs = [];
     this.activePageTab = null;
   }
@@ -479,6 +496,7 @@ class AppState {
       this.namespace = sel.namespace;
     }
     if (this.activeTab) {
+      this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);
       return;
     }
@@ -553,7 +571,7 @@ class AppState {
     } catch (e) {
       this.toast(`Could not apply kubeconfig paths: ${errorMessage(e)}`, "error");
     }
-    await this.reloadContexts();
+    await this.reloadContexts({ connectAsync: true });
   }
 
   addKubeconfigPath(path: string) {
@@ -572,16 +590,18 @@ class AppState {
   }
 
   /** Re-read contexts after the kubeconfig sources changed. */
-  async reloadContexts() {
+  async reloadContexts(opts?: { connectAsync?: boolean }) {
     const prev = this.context;
     const prevResKey = this.current ? resourceKey(this.current) : "";
     const prevSelection = this.selection;
+    this.#hydrateSeq++;
     this.context = "";
     this.current = null;
     this.selection = null;
     this.resources = [];
     this.namespaces = [];
     this.serverVersion = "";
+    this.resourcesLoading = false;
     this.#connToastDismissedText = "";
     this.#setConnectionError("");
     try {
@@ -594,14 +614,17 @@ class AppState {
     const names = this.contexts.map((c) => c.name);
     const pick = names.includes(prev) ? prev : (this.contexts.find((c) => c.current)?.name ?? names[0] ?? "");
     if (pick) {
-      await this.selectContext(pick, {
+      const connect = this.selectContext(pick, {
         preserveResourceKey: prevResKey,
         preserveSelection: pick === prev ? prevSelection : null,
         preserveTabs: pick === prev,
       });
+      if (!opts?.connectAsync) await connect;
     } else {
       this.pageTabs = [];
       this.activePageTab = null;
+      this.#tabViewState.clear();
+      this.#refreshClusterStatus();
     }
   }
 
@@ -758,6 +781,7 @@ class AppState {
   openEdit(sel: Selection) {
     this.editOnOpen = true;
     if (this.activeTab) {
+      this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);
       return;
     }

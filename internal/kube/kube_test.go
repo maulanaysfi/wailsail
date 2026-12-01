@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -408,7 +409,7 @@ func TestUpdateObjectUsesPutAndPreservesResourceVersion(t *testing.T) {
 		},
 	}}
 
-	res, err := svc.updateObject(clients, pv, "")
+	res, err := svc.updateObject(clients, pv, nil, "")
 	if err != nil {
 		t.Fatalf("updateObject failed: %v", err)
 	}
@@ -480,5 +481,154 @@ func TestRunWatchRelistsOn410Gone(t *testing.T) {
 
 	if listCalls != 2 || lastName != "pod-b" {
 		t.Fatalf("expected relist after 410 Gone (listCalls=2, pod-b), got listCalls=%d lastName=%q", listCalls, lastName)
+	}
+}
+
+func TestUpdateObjectRebasesOn409Conflict(t *testing.T) {
+	putCount := 0
+	var finalBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPut:
+			putCount++
+			b, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(b, &body)
+			metaMap, _ := body["metadata"].(map[string]any)
+			if metaMap["resourceVersion"] == "10" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Conflict","code":409,"message":"Operation cannot be fulfilled on nodes \"worker-1\": the object has been modified; please apply your changes to the latest version and try again"}`))
+				return
+			}
+			finalBody = body
+			_, _ = w.Write(b)
+		case http.MethodGet:
+			_, _ = w.Write([]byte(`{
+				"apiVersion":"v1","kind":"Node",
+				"metadata":{
+					"name":"worker-1","resourceVersion":"11",
+					"labels":{"role":"worker","remove-me":"yes"},
+					"annotations":{"node.alpha.kubernetes.io/ttl":"0","kubelet/hb":"2"}
+				},
+				"spec":{"unschedulable":false},
+				"status":{"conditions":[{"type":"Ready","status":"True","lastHeartbeatTime":"t2"}]}
+			}`))
+		}
+	}))
+	defer srv.Close()
+
+	dyn, err := dynamic.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseMapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Version: "v1"}})
+	baseMapper.Add(schema.GroupVersionKind{Version: "v1", Kind: "Node"}, meta.RESTScopeRoot)
+
+	svc := &Service{baseCtx: context.Background()}
+	clients := &Clients{Dynamic: dyn, Mapper: testResetMapper{baseMapper}}
+
+	base := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Node",
+		"metadata": map[string]any{
+			"name":            "worker-1",
+			"resourceVersion": "10",
+			"labels":          map[string]any{"role": "worker", "remove-me": "yes"},
+			"annotations":     map[string]any{"node.alpha.kubernetes.io/ttl": "0"},
+		},
+		"spec":   map[string]any{"unschedulable": false},
+		"status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True", "lastHeartbeatTime": "t1"}}},
+	}}
+	edited := base.DeepCopy()
+	_ = unstructured.SetNestedMap(edited.Object, map[string]any{"role": "worker", "team": "platform"}, "metadata", "labels")
+
+	res, err := svc.updateObject(clients, edited, base, "")
+	if err != nil {
+		t.Fatalf("expected 409 rebase to succeed, got %v", err)
+	}
+	if res.Name != "worker-1" || putCount != 2 {
+		t.Fatalf("res=%+v putCount=%d", res, putCount)
+	}
+	metaOut := finalBody["metadata"].(map[string]any)
+	if metaOut["resourceVersion"] != "11" {
+		t.Fatalf("expected latest resourceVersion 11, got %v", metaOut["resourceVersion"])
+	}
+	labels := metaOut["labels"].(map[string]any)
+	if labels["team"] != "platform" || labels["remove-me"] != nil {
+		t.Fatalf("expected user label edit and deletion preserved, got %+v", labels)
+	}
+	ann := metaOut["annotations"].(map[string]any)
+	if ann["kubelet/hb"] != "2" {
+		t.Fatalf("expected server concurrent annotation preserved, got %+v", ann)
+	}
+}
+
+func TestRebaseObjectMapDetectsRealConflict(t *testing.T) {
+	base := map[string]any{
+		"metadata": map[string]any{"name": "worker-1", "resourceVersion": "1"},
+		"spec":     map[string]any{"unschedulable": false},
+	}
+	latest := map[string]any{
+		"metadata": map[string]any{"name": "worker-1", "resourceVersion": "2"},
+		"spec":     map[string]any{"unschedulable": true},
+	}
+	edited := map[string]any{
+		"metadata": map[string]any{"name": "worker-1", "resourceVersion": "1"},
+		"spec":     map[string]any{"taints": []any{"a"}, "unschedulable": "custom"},
+	}
+	_, conflicts := rebaseObjectMap(base, latest, edited)
+	if len(conflicts) != 1 || conflicts[0] != "spec.unschedulable" {
+		t.Fatalf("expected conflict on spec.unschedulable, got %v", conflicts)
+	}
+}
+
+func TestFetchObjectMetricsAvailability(t *testing.T) {
+	hasMetrics := false
+	hasPodSample := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !hasMetrics {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/apis/metrics.k8s.io/v1beta1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"metrics.k8s.io/v1beta1"}`))
+		case "/apis/metrics.k8s.io/v1beta1/namespaces/prod/pods/web-1":
+			if !hasPodSample {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"containers":[{"name":"app","usage":{"cpu":"100m","memory":"64Mi"}}]}`))
+		case "/apis/metrics.k8s.io/v1beta1/namespaces/prod/pods":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{baseCtx: context.Background()}
+	c := &Clients{Typed: cs}
+
+	if m, avail := svc.fetchObjectMetrics(c, "Pod", "prod", "web-1", nil); avail || len(m) != 0 {
+		t.Fatalf("expected unavailable metrics without metrics-server, got avail=%v metrics=%+v", avail, m)
+	}
+
+	hasMetrics = true
+	if m, avail := svc.fetchObjectMetrics(c, "Pod", "prod", "web-1", nil); !avail || len(m) != 0 {
+		t.Fatalf("expected avail=true when metrics-server exists even without sample yet, got avail=%v metrics=%+v", avail, m)
+	}
+
+	hasPodSample = true
+	if m, avail := svc.fetchObjectMetrics(c, "Pod", "prod", "web-1", nil); !avail || m["app"].CPUMilli != 100 {
+		t.Fatalf("expected pod sample with avail=true, got avail=%v metrics=%+v", avail, m)
 	}
 }

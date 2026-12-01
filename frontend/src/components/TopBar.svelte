@@ -4,29 +4,28 @@
   import { app } from "../lib/store.svelte";
   import { formatPageTabTitle } from "../lib/tabs";
   import Icon from "./Icon.svelte";
+  import Select from "./Select.svelte";
 
   const themeLabel: Record<string, string> = { system: "System", light: "Light", dark: "Dark" };
   const theme = $derived(themeLabel[app.settings.theme] ? app.settings.theme : "system");
   const nextTheme: Record<string, string> = { system: "Light", light: "Dark", dark: "System" };
   const mainTabLabel = $derived(app.current ? abbreviateKind(app.current.kind) : "Resources");
+  const nsOptions = $derived([
+    { value: "", label: "All namespaces" },
+    ...(app.namespace && !app.namespaces.includes(app.namespace) ? [{ value: app.namespace, label: app.namespace }] : []),
+    ...app.namespaces.map((ns) => ({ value: ns, label: ns })),
+  ]);
 </script>
 
 <header class="topbar">
-  <select
+  <Select
     class="ns-select"
-    aria-label="Namespace"
+    ariaLabel="Namespace"
     value={app.namespace}
+    options={nsOptions}
     disabled={!app.current?.namespaced}
-    onchange={(e) => app.selectNamespace(e.currentTarget.value)}
-  >
-    <option value="">All namespaces</option>
-    {#if app.namespace && !app.namespaces.includes(app.namespace)}
-      <option value={app.namespace}>{app.namespace}</option>
-    {/if}
-    {#each app.namespaces as ns (ns)}
-      <option value={ns}>{ns}</option>
-    {/each}
-  </select>
+    onchange={(ns) => app.selectNamespace(ns)}
+  />
 
   {#if app.pageTabs.length > 0}
     <div class="tab-strip" onwheel={horizontalWheelScroll}>
@@ -154,7 +153,7 @@
     align-items: center;
     gap: var(--space-1);
   }
-  .ns-select {
+  .topbar :global(.ns-select) {
     min-width: 184px;
     max-width: 280px;
     height: var(--control-h);

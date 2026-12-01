@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2-beta] - 2026-12-01
+
+### Added
+- **Workload Scheduling & Rollout Specs (`specs.ts`, `DetailDrawer`)**: Rendered `tolerations`, `affinity`, `nodeSelector`, `topologySpreadConstraints`, `securityContext`, `hostNetwork`/`hostPID`/`hostIPC`, `schedulerName`, `runtimeClassName`, `dnsPolicy`, `terminationGracePeriodSeconds`, `imagePullSecrets`, `volumes`, `DaemonSet` rolling update fields, and `CronJob` job-template/history specs inside `Specification & status` with expand toggles.
+
+### Changed
+- **Centered Low-Contrast Loading States (`style.css`, `App.svelte`, `ResourceTable`, `DetailDrawer`, `HelmReleaseOverview`, `BottomDock`)**: Centered `Loading…` indicators horizontally and vertically across loading views and lowered contrast via muted reduced opacity.
+- **Workspace & Stream Errors Moved to Toasts (`ResourceTable`, `DetailDrawer`, `ControlledPodsSection`, `LogViewer`, `TerminalView`, `BottomDock`)**: Moved inline error banners (including connection drops, `dial tcp`, and RBAC `forbidden` errors) to deduplicated bottom-right toast notifications, keeping modal validation banners inside `ApplyModal` and `PortForwardModal`.
+- **Disconnected Bottom Bar Guard (`App.svelte`)**: Disabled bottom bar `Apply` and `Forwards` buttons whenever no context is active or `clusterStatus === "disconnected"`.
+- **Themed Dropdown Menus (`Select.svelte`, `TopBar`, `SettingsModal`, `LogViewer`, `TerminalView`, `PortForwardModal`)**: Replaced native browser `<select>` controls with a theme-matched keyboard-accessible custom `<Select>` dropdown component using the existing light/dark theme tokens.
+- **Preserved Tab Scroll & Table State (`App.svelte`, `ResourceTable`, `DetailDrawer`, `store.svelte.ts`)**: Kept main-view table state and scroll positions alive across tab switches and saved per-tab `Overview` scroll offsets and subtabs across multi-tab navigation.
+
+### Fixed
+- **Kubeconfig Unreachable-Cluster Freeze (`store.svelte.ts`, `internal/kube/manager.go`, `internal/kube/service.go`)**: Stopped locking `SettingsModal` kubeconfig controls while dialing clusters by running context connection asynchronously after reloading local kubeconfig files, and added an 8s TCP dial and metadata request timeout so unreachable clusters fail fast without aborting live watches or streams.
+- **Hide Usage Bars Without Metrics Server (`internal/kube`, `ResourceTable`, `DetailDrawer`, `format.ts`, `specs.ts`)**: Detected `metrics.k8s.io/v1beta1` availability and hid container CPU/memory usage bars when unavailable, displaying configured Request/Limit or `N/A` text instead.
+- **Deleted Resource Tab Notice (`DetailDrawer`)**: Detected `404` / NotFound errors when loading or refreshing a deleted resource tab, cleared stale object state, and rendered a clear deleted-resource notice with `Retry` and `Close tab` actions.
+- **Node YAML Edit Optimistic Concurrency Conflicts (`internal/kube/service.go`)**: Automatically rebased non-conflicting user YAML edits onto the latest server object on HTTP `409 Conflict` (such as kubelet `Node` status heartbeats advancing `resourceVersion`) while surfacing genuine concurrent field conflicts.
+
 ## [0.3.1-beta] - 2026-11-27
 
 ### Added
