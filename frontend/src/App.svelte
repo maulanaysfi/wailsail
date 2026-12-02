@@ -7,6 +7,8 @@
   import TopBar from "./components/TopBar.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import ResourceTable from "./components/ResourceTable.svelte";
+  import OverviewHealth from "./components/OverviewHealth.svelte";
+  import OverviewResources from "./components/OverviewResources.svelte";
   import DetailDrawer from "./components/DetailDrawer.svelte";
   import BottomDock from "./components/BottomDock.svelte";
   import PortForwardModal from "./components/PortForwardModal.svelte";
@@ -106,9 +108,9 @@
     <Sidebar />
     <div class="center">
       <div class="upper">
-        <div class="main-split" class:hidden-pane={!!app.activeTab}>
+        <div class="main-split" class:hidden-pane={!!app.activeTab || !!app.overviewPage}>
           {#if app.current}
-            <ResourceTable active={!app.activeTab} />
+            <ResourceTable active={!app.activeTab && !app.overviewPage} />
           {:else if app.resourcesLoading}
             <p class="loading-state">Loading…</p>
           {:else}
@@ -117,7 +119,7 @@
             </p>
           {/if}
           {#if app.selection}
-            <DetailDrawer sel={app.selection} visible={!app.activeTab} />
+            <DetailDrawer sel={app.selection} visible={!app.activeTab && !app.overviewPage} />
           {/if}
         </div>
         {#if app.activeTab}
@@ -128,6 +130,10 @@
             fullPage
             onClose={() => app.closePageTab(activeTab.id)}
           />
+        {:else if app.overviewPage === "health"}
+          <OverviewHealth />
+        {:else if app.overviewPage === "resources"}
+          <OverviewResources />
         {/if}
       </div>
       {#if app.dock.length > 0}

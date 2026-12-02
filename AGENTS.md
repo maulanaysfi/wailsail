@@ -98,6 +98,8 @@ flowchart LR
   - `RollbackHelmRelease(contextName, namespace, name string, revision int) error` — reconciles target revision manifest via Server-Side Apply and records revision `v<N+1>`
   - `UpgradeHelmRelease(contextName, namespace, name, valuesYAML string) error` — re-renders embedded chart templates against edited values, reconciles resources via Server-Side Apply, and records revision `v<N+1>`
   - `UninstallHelmRelease(contextName, namespace, name string) error` — deletes managed manifest resources and release history Secrets
+  - `ClusterHealth(contextName string, hours int) (ClusterHealthResult, error)` — aggregates cluster-wide resource health counts (plus optional `cert-manager.io/Certificate`, `argoproj.io/Application`, and `helm.sh/Release` cards) and warning events / container restarts within the trailing `hours` window
+  - `ClusterResources(contextName string) (ClusterResourcesResult, error)` — computes cluster-wide CPU/memory usage and allocation, highest/average/lowest node usage (average inclusive of all nodes), and per-namespace workload usage percentages scaled to cluster allocatable capacity
 
 ### `internal/logs`
 - `Service`: `Start(contextName, namespace, pod string, opts Options, streamID string) (string, error)`, `StartWorkload(contextName, namespace, kind, uid, name string, opts Options, streamID string) (string, error)` (aggregates main containers across up to 15 owned Pods with live rollout tracking and evenly split `TailLines`), and `Stop(streamID string)`.

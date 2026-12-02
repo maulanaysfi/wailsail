@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Overview Sidebar Section (`Health` & `Resources`) (`internal/kube/overview.go`, `OverviewHealth.svelte`, `OverviewResources.svelte`, `Sidebar`, `TopBar`, `store.svelte.ts`)**: Added a cluster-wide `Overview` section at the top of the resource sidebar with `Health` (resource health cards, optional `cert-manager.io` / `argoproj.io` / `Helm` cards, card drill-down navigation, and `Recent events` filterable by `1h`/`7h`/`24h`) and `Resources` (cluster `Usage` and `Allocation`, `Nodes` highest/average/lowest cards inclusive of min/max nodes, and per-namespace `Workloads` table scaled to cluster capacity, integrated with Back/Forward history).
+
 ## [0.3.3-beta] - 2026-12-02
 
 ### Added

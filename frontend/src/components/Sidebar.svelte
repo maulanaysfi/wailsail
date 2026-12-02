@@ -15,6 +15,16 @@
 
   const groups = $derived(groupResources(app.resources));
   const pinned = $derived(app.resources.filter((r) => app.isPinned(r)));
+  const overviewItems = [
+    { id: "health" as const, label: "Health" },
+    { id: "resources" as const, label: "Resources" },
+  ];
+  const filteredOverview = $derived.by(() => {
+    if (!app.context || app.resources.length === 0) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return overviewItems;
+    return overviewItems.filter((it) => it.label.toLowerCase().includes(q) || "overview".includes(q));
+  });
 
   const maxWidth = $derived.by(() => {
     let maxText = 0;
@@ -75,7 +85,7 @@
   );
 
   function isActive(r: ResourceType) {
-    return !app.activePageTab && app.current != null && resourceKey(app.current) === resourceKey(r);
+    return !app.activePageTab && !app.overviewPage && app.current != null && resourceKey(app.current) === resourceKey(r);
   }
 </script>
 
@@ -116,6 +126,36 @@
     <p class="hint">Discovering resources…</p>
   {/if}
   <div class="scroll">
+    {#if filteredOverview.length > 0}
+      {@const overviewClosed = isCollapsed("Overview")}
+      <section>
+        <h4>
+          <button
+            class="group"
+            onclick={() => toggleGroup("Overview")}
+            title={overviewClosed ? "Expand Overview group" : "Collapse Overview group"}
+          >
+            <span class="chev" class:closed={overviewClosed && !query}>▾</span>Overview
+          </button>
+        </h4>
+        {#if !overviewClosed || query}
+          <ul>
+            {#each filteredOverview as ov (ov.id)}
+              <li>
+                <button
+                  class="item"
+                  class:active={!app.activePageTab && app.overviewPage === ov.id}
+                  onclick={() => app.selectOverview(ov.id)}
+                  title={`View cluster ${ov.label.toLowerCase()} overview`}
+                >
+                  <span class="kind">{ov.label}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
     {#if pinned.length && !query}
       <section>
         <h4>Pinned</h4>

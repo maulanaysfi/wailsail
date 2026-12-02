@@ -23,6 +23,8 @@ import {
 
 export type { PageTab, Selection } from "./tabs";
 
+export type OverviewPage = "health" | "resources";
+
 export type DockStatus = "connecting" | "connected" | "disconnected";
 
 export type DockTab =
@@ -88,6 +90,7 @@ class AppState {
   resources = $state<ResourceType[]>([]);
   resourcesLoading = $state(false);
   current = $state<ResourceType | null>(null);
+  overviewPage = $state<OverviewPage | null>(null);
   selection = $state<Selection | null>(null);
   pageTabs = $state<PageTab[]>([]);
   activePageTab = $state<string | null>(null);
@@ -221,6 +224,7 @@ class AppState {
 
     const isSwitch = this.context !== name;
     this.context = name;
+    if (isSwitch) this.overviewPage = null;
     this.selection = null;
     this.current = null;
     this.resources = [];
@@ -377,6 +381,13 @@ class AppState {
   }
 
   #recordNav() {
+    if (this.overviewPage) {
+      this.#nav = pushNavEntry(this.#nav, {
+        resourceKey: `overview:${this.overviewPage}`,
+        selection: null,
+      });
+      return;
+    }
     if (!this.current) return;
     const entry: NavEntry = {
       resourceKey: resourceKey(this.current),
@@ -392,8 +403,14 @@ class AppState {
   }
 
   #applyNavEntry(entry: NavEntry) {
+    if (entry.resourceKey === "overview:health" || entry.resourceKey === "overview:resources") {
+      this.overviewPage = entry.resourceKey.slice("overview:".length) as OverviewPage;
+      this.selection = null;
+      return;
+    }
     const res = this.resources.find((r) => resourceKey(r) === entry.resourceKey);
     if (!res) return;
+    this.overviewPage = null;
     this.current = res;
     if (!entry.selection) {
       this.selection = null;
@@ -458,8 +475,35 @@ class AppState {
   }
 
   selectResource(r: ResourceType) {
+    this.overviewPage = null;
     this.current = r;
     this.selection = null;
+    this.activePageTab = null;
+    this.#recordNav();
+  }
+
+  selectOverview(page: OverviewPage) {
+    this.overviewPage = page;
+    this.selection = null;
+    this.activePageTab = null;
+    this.#recordNav();
+  }
+
+  selectKind(targetKindKey: string) {
+    const target = this.resources.find((r) => kindKey(r) === targetKindKey);
+    if (target) {
+      this.selectResource(target);
+    } else {
+      this.toast(`Resource ${targetKindKey.split("/").pop() || targetKindKey} not found in cluster`, "info");
+    }
+  }
+
+  openNodeDetail(name: string) {
+    const nodeRes = this.resources.find((r) => kindKey(r) === "/Node");
+    if (!nodeRes) return;
+    this.overviewPage = null;
+    this.current = nodeRes;
+    this.selection = { type: nodeRes, namespace: "", name };
     this.activePageTab = null;
     this.#recordNav();
   }

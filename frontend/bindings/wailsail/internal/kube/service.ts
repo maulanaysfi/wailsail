@@ -32,6 +32,22 @@ export function Apply(contextName: string, manifest: string, defaultNamespace: s
 }
 
 /**
+ * ClusterHealth aggregates health counts across core resources, optional CRDs/Helm,
+ * and warning events / pod restarts within the trailing hours window.
+ */
+export function ClusterHealth(contextName: string, hours: number): $CancellablePromise<$models.ClusterHealthResult> {
+    return $Call.ByID(1000970518, contextName, hours);
+}
+
+/**
+ * ClusterResources computes cluster-level CPU/memory/pod usage & allocation,
+ * highest/average/lowest node usage, and per-namespace workload resource usage.
+ */
+export function ClusterResources(contextName: string): $CancellablePromise<$models.ClusterResourcesResult> {
+    return $Call.ByID(1222861205, contextName);
+}
+
+/**
  * Contexts lists kubeconfig contexts.
  */
 export function Contexts(): $CancellablePromise<$models.ContextInfo[] | null> {
