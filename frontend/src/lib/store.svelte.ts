@@ -48,6 +48,8 @@ export interface Toast {
   text: string;
   pinned?: boolean;
   retryable?: boolean;
+  actionLabel?: string;
+  actionUrl?: string;
 }
 
 interface ConfirmRequest {
@@ -69,10 +71,11 @@ const defaultSettings: SettingsData = {
   pinned: [],
   columnOrders: {},
   columnWidths: {},
+  autoCheckUpdates: true,
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.3.2 (beta)";
+export const APP_VERSION = "v0.3.3 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
@@ -104,6 +107,7 @@ class AppState {
   editOnOpen = $state(false);
   cancelYamlEdit: (() => void) | null = null;
   reconnectNonce = $state(0);
+  checkingUpdate = $state(false);
   now = $state(Date.now());
   #nav = $state<NavState>({ entries: [], index: -1 });
   #pageTabSeq = 0;
@@ -126,6 +130,8 @@ class AppState {
   #toastSeq = 0;
   #toastTimers = new Map<number, { handle: ReturnType<typeof setTimeout> | null; remainingMs: number; startedAt: number }>();
   #connToastDismissedText = "";
+  #latestNotifiedVersion = "";
+  #dismissedUpdateVersion = "";
   #lastReplyAt = 0;
   #unansweredSince = 0;
   #probing = false;
@@ -142,6 +148,9 @@ class AppState {
       if (this.#ticks % 5 === 0) this.#probeCluster();
       this.#refreshClusterStatus();
     }, 1000);
+    setInterval(() => {
+      if (this.settings.autoCheckUpdates !== false) void this.checkForUpdates(false);
+    }, 6 * 60 * 60 * 1000);
     try {
       this.settings = { ...defaultSettings, ...((await Settings.Get()) ?? {}) };
     } catch (e) {
@@ -150,7 +159,37 @@ class AppState {
     this.defaultKubeconfigPath = (await Settings.DefaultKubeconfig().catch(() => "")) ?? "";
     this.applyTheme();
     this.applyScale();
+    if (this.settings.autoCheckUpdates !== false) {
+      void this.checkForUpdates(false);
+    }
     await this.loadContexts();
+  }
+
+  async checkForUpdates(manual = false) {
+    if (this.checkingUpdate) return;
+    this.checkingUpdate = true;
+    try {
+      const info = await Settings.CheckUpdate();
+      if (info?.available && info.latest && info.url) {
+        if (!manual && info.latest === this.#dismissedUpdateVersion) return;
+        if (manual) this.#dismissedUpdateVersion = "";
+        this.#latestNotifiedVersion = info.latest;
+        this.toast(`Update available: ${info.latest}`, "info", {
+          key: "app-update",
+          pinned: true,
+          actionLabel: "View release",
+          actionUrl: info.url,
+        });
+      } else if (manual) {
+        this.toast(`You're on the latest version (${APP_VERSION})`, "ok", { key: "app-update-status" });
+      }
+    } catch (e) {
+      if (manual) {
+        this.toast(`Could not check for updates: ${errorMessage(e)}`, "error", { key: "app-update-status" });
+      }
+    } finally {
+      this.checkingUpdate = false;
+    }
   }
 
   async loadContexts() {
@@ -726,7 +765,7 @@ class AppState {
   toast(
     text: string,
     tone: ToastTone = "info",
-    opts?: { key?: string; pinned?: boolean; retryable?: boolean },
+    opts?: { key?: string; pinned?: boolean; retryable?: boolean; actionLabel?: string; actionUrl?: string },
   ) {
     const existing = opts?.key ? this.toasts.find((t) => t.key === opts.key) : undefined;
     if (existing) {
@@ -734,14 +773,24 @@ class AppState {
         existing.text === text &&
         existing.tone === tone &&
         !!existing.pinned === !!opts?.pinned &&
-        !!existing.retryable === !!opts?.retryable
+        !!existing.retryable === !!opts?.retryable &&
+        existing.actionLabel === opts?.actionLabel &&
+        existing.actionUrl === opts?.actionUrl
       ) {
         return;
       }
       this.#clearToastTimer(existing.id);
       this.toasts = this.toasts.map((t) =>
         t.id === existing.id
-          ? { ...t, text, tone, pinned: opts?.pinned, retryable: opts?.retryable }
+          ? {
+              ...t,
+              text,
+              tone,
+              pinned: opts?.pinned,
+              retryable: opts?.retryable,
+              actionLabel: opts?.actionLabel,
+              actionUrl: opts?.actionUrl,
+            }
           : t,
       );
       if (!opts?.pinned) this.#scheduleToastTimer(existing.id, toastTimeoutMs(text, tone));
@@ -751,7 +800,16 @@ class AppState {
     const id = ++this.#toastSeq;
     this.toasts = [
       ...this.toasts,
-      { id, key: opts?.key, tone, text, pinned: opts?.pinned, retryable: opts?.retryable },
+      {
+        id,
+        key: opts?.key,
+        tone,
+        text,
+        pinned: opts?.pinned,
+        retryable: opts?.retryable,
+        actionLabel: opts?.actionLabel,
+        actionUrl: opts?.actionUrl,
+      },
     ];
     if (!opts?.pinned) {
       this.#scheduleToastTimer(id, toastTimeoutMs(text, tone));
@@ -763,6 +821,8 @@ class AppState {
     const target = this.toasts.find((t) => t.id === id);
     if (byUser && target?.key === "cluster-conn") {
       this.#connToastDismissedText = target.text;
+    } else if (byUser && target?.key === "app-update" && this.#latestNotifiedVersion) {
+      this.#dismissedUpdateVersion = this.#latestNotifiedVersion;
     }
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }

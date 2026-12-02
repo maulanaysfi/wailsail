@@ -196,6 +196,27 @@
         </button>
       </div>
     </section>
+
+    <section>
+      <h4>Updates</h4>
+      <div class="row">
+        <button
+          onclick={() => app.checkForUpdates(true)}
+          disabled={app.checkingUpdate}
+          title="Check GitHub releases for a newer version of wailsail"
+        >
+          {app.checkingUpdate ? "Checking…" : "Check for updates"}
+        </button>
+      </div>
+      <label class="check-row">
+        <input
+          type="checkbox"
+          checked={app.settings.autoCheckUpdates !== false}
+          onchange={(e) => app.saveSettings({ autoCheckUpdates: e.currentTarget.checked })}
+        />
+        <span>Automatically check for updates and notify me</span>
+      </label>
+    </section>
   </div>
 </div>
 
@@ -313,5 +334,13 @@
   }
   .mono {
     font-family: var(--mono);
+  }
+  .check-row {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
   }
 </style>

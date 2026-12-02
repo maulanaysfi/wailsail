@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Browser } from "@wailsio/runtime";
   import { onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { cubicInOut } from "svelte/easing";
@@ -227,8 +228,17 @@
         </span>
         <div class="toast-body">
           <div class="toast-msg">{t.text}</div>
-          {#if t.tone === "warn" || t.tone === "error" || (t.retryable && app.context)}
+          {#if t.tone === "warn" || t.tone === "error" || (t.retryable && app.context) || (t.actionLabel && t.actionUrl)}
             <div class="toast-actions">
+              {#if t.actionLabel && t.actionUrl}
+                <button
+                  class="toast-link"
+                  onclick={() => Browser.OpenURL(t.actionUrl!)}
+                  title={`Open ${t.actionLabel} in browser`}
+                >
+                  {t.actionLabel}
+                </button>
+              {/if}
               {#if t.retryable && app.context}
                 <button class="toast-link" onclick={() => app.selectContext(app.context)} title="Retry connecting to cluster">
                   Retry
@@ -256,6 +266,7 @@
         {#if app.serverVersion}
           <span class="pill">{app.serverVersion}</span>
         {/if}
+        <span class="pill context-chip">{app.context}</span>
       </span>
     {/if}
     <span class="grow"></span>
@@ -440,6 +451,9 @@
     text-underline-offset: 2px;
     color: var(--muted);
   }
+  .toast.info .toast-link {
+    color: var(--accent);
+  }
   .toast.warn .toast-link {
     color: var(--warn);
   }
@@ -478,8 +492,16 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+    min-width: 0;
+  }
+  .context-chip {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .conn-dot {
+    flex-shrink: 0;
     width: var(--space-2);
     height: var(--space-2);
     border-radius: 999px;

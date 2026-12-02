@@ -6,7 +6,7 @@
 name: "wailsail"
 arch: ${GOARCH}
 platform: "linux"
-version: "0.3.2-beta"
+version: "0.3.3-beta"
 section: "default"
 priority: "extra"
 maintainer: "Maulana Yusuf"

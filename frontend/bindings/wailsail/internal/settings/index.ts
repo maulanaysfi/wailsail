@@ -7,5 +7,6 @@ export {
 };
 
 export type {
-    Settings
+    Settings,
+    UpdateInfo
 } from "./models.js";
