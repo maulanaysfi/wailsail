@@ -19,6 +19,9 @@ var assets embed.FS
 //go:embed icon.png
 var appIcon []byte
 
+//go:embed scripts/version
+var appVersion string
+
 func main() {
 	// Services are constructed before the app exists, so the emitter looks
 	// the running app up lazily.
@@ -33,7 +36,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	settingsSvc := settings.NewService(settingsPath)
+	settingsSvc := settings.NewServiceWithVersion(settingsPath, appVersion)
 	mgr := kube.NewManager()
 	if st, err := settingsSvc.Get(); err != nil {
 		log.Printf("settings: %v", err)

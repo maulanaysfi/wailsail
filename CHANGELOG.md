@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Bottom Bar Context Chip (`App.svelte`)**: Displayed the active kubeconfig context name in a truncated pill next to the cluster version chip on the bottom status bar.
+- **Rolling Update Notification (`internal/settings`, `main.go`, `store.svelte.ts`, `App.svelte`)**: Checked GitHub releases on startup and every 6 hours against the embedded version (including prereleases while on `-beta`), showing a pinned bottom-right toast with a clickable `View release` action when a newer version is published.
+
 ## [0.3.2-beta] - 2026-12-01
 
 ### Added

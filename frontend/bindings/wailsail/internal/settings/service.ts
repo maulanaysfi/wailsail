@@ -15,6 +15,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * CheckUpdate queries GitHub releases for a version newer than currentVersion.
+ * Prereleases are included only when the running build is itself a prerelease.
+ */
+export function CheckUpdate(): $CancellablePromise<$models.UpdateInfo> {
+    return $Call.ByID(3009757031);
+}
+
+/**
  * DefaultKubeconfig returns the platform default kubeconfig path.
  */
 export function DefaultKubeconfig(): $CancellablePromise<string> {

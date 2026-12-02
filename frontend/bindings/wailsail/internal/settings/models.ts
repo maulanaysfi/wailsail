@@ -48,3 +48,13 @@ export interface Settings {
      */
     "columnWidths": { [_ in string]?: number } | null;
 }
+
+/**
+ * UpdateInfo describes whether a newer GitHub release is available.
+ */
+export interface UpdateInfo {
+    "available": boolean;
+    "current": string;
+    "latest": string;
+    "url": string;
+}

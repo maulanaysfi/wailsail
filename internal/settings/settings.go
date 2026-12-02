@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,8 +88,10 @@ func (st *Settings) normalize() {
 
 // Service is the Wails-bound settings API.
 type Service struct {
-	mu   sync.Mutex
-	path string
+	mu             sync.Mutex
+	path           string
+	currentVersion string
+	client         *http.Client
 }
 
 // DefaultPath returns <UserConfigDir>/wailsail/settings.json.
@@ -102,6 +105,12 @@ func DefaultPath() (string, error) {
 
 // NewService builds a SettingsService storing data at path.
 func NewService(path string) *Service { return &Service{path: path} }
+
+// NewServiceWithVersion builds a SettingsService storing data at path and
+// configured with the application's semantic version for update checks.
+func NewServiceWithVersion(path, currentVersion string) *Service {
+	return &Service{path: path, currentVersion: currentVersion}
+}
 
 // Get loads settings, returning defaults when the file is missing.
 func (s *Service) Get() (Settings, error) {
