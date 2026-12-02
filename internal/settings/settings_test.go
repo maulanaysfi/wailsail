@@ -35,14 +35,15 @@ func TestScaleAndKubeconfigPaths(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.json")
 	s := NewService(p)
 	st, err := s.Get()
-	if err != nil || st.Scale != 100 {
-		t.Fatalf("default scale: %+v %v", st, err)
+	if err != nil || st.Scale != 100 || st.AutoCheckUpdates == nil || !*st.AutoCheckUpdates {
+		t.Fatalf("default scale/updates: %+v %v", st, err)
 	}
 	if len(st.KubeconfigPaths) != 1 || st.KubeconfigPaths[0] != DefaultKubeconfigPath() {
 		t.Fatalf("default kubeconfig paths: %v", st.KubeconfigPaths)
 	}
 
 	st.Scale = 125
+	st.AutoCheckUpdates = boolPtr(false)
 	st.KubeconfigPaths = []string{"/a/config", "/b/dir"}
 	st.ColumnOrders["/pods"] = []string{"Name", "Age"}
 	st.ColumnWidths["/pods:Name"] = 320
@@ -52,6 +53,9 @@ func TestScaleAndKubeconfigPaths(t *testing.T) {
 	got, _ := s.Get()
 	if got.Scale != 125 || len(got.KubeconfigPaths) != 2 || got.KubeconfigPaths[1] != "/b/dir" {
 		t.Fatalf("round trip: %+v", got)
+	}
+	if got.AutoCheckUpdates == nil || *got.AutoCheckUpdates {
+		t.Fatalf("expected explicit autoCheckUpdates=false to persist, got %+v", got.AutoCheckUpdates)
 	}
 	if got.ColumnWidths["/pods:Name"] != 320 || len(got.ColumnOrders["/pods"]) != 2 {
 		t.Fatalf("column prefs round trip: %+v", got)
@@ -73,7 +77,7 @@ func TestScaleAndKubeconfigPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = s.Get()
-	if got.Theme != "dark" || got.Scale != 100 || got.LogTimezone != DefaultTimezone || len(got.KubeconfigPaths) != 1 {
+	if got.Theme != "dark" || got.Scale != 100 || got.LogTimezone != DefaultTimezone || len(got.KubeconfigPaths) != 1 || got.AutoCheckUpdates == nil || !*got.AutoCheckUpdates {
 		t.Fatalf("legacy file: %+v", got)
 	}
 }

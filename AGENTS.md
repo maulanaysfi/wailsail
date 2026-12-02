@@ -113,7 +113,7 @@ flowchart LR
 
 ### `internal/settings`
 - `Service`: `Get() (Settings, error)`, `Save(st Settings) error` with atomic temp-file writes to `<UserConfigDir>/wailsail/settings.json`, `DefaultKubeconfig() string`, and `CheckUpdate() (UpdateInfo, error)` (queries GitHub releases against the embedded `scripts/version`, including prereleases when running a prerelease build).
-- `Settings` includes `scale` (UI zoom percent: 50/75/100/125/150, default 100, applied via `Window.SetZoom` or CSS `zoom` for `<100%`), `kubeconfigPaths` (default `[<home>/.kube/config]`, applied at startup in `main.go`), `logTimezone` (default `"local"`, formatting Kubernetes log timestamps as `YYYY-MM-DD HH:mm:ss`), `columnOrders`, and `columnWidths` (persisted per-resource table column ordering and widths).
+- `Settings` includes `scale` (UI zoom percent: 50/75/100/125/150, default 100, applied via `Window.SetZoom` or CSS `zoom` for `<100%`), `kubeconfigPaths` (default `[<home>/.kube/config]`, applied at startup in `main.go`), `logTimezone` (default `"local"`, formatting Kubernetes log timestamps as `YYYY-MM-DD HH:mm:ss`), `columnOrders`, `columnWidths` (persisted per-resource table column ordering and widths), and `autoCheckUpdates` (default `true`).
 
 ### Frontend conventions
 - Font: bundled Google Sans Flex (`frontend/public/fonts/`, OFL) via `--sans`.

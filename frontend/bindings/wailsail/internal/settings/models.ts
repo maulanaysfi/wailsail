@@ -47,6 +47,7 @@ export interface Settings {
      * "<resourceKey>:<colLabel>" -> width in px
      */
     "columnWidths": { [_ in string]?: number } | null;
+    "autoCheckUpdates": boolean | null;
 }
 
 /**

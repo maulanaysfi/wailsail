@@ -23,8 +23,9 @@ type Settings struct {
 	LogTimestamps   bool                `json:"logTimestamps"`
 	LogTimezone     string              `json:"logTimezone"` // "local", "UTC", or IANA timezone (e.g. "Asia/Jakarta")
 	Pinned          []string            `json:"pinned"`       // resource keys "group/resource"
-	ColumnOrders    map[string][]string `json:"columnOrders"` // per resource key column order
-	ColumnWidths    map[string]int      `json:"columnWidths"` // "<resourceKey>:<colLabel>" -> width in px
+	ColumnOrders     map[string][]string `json:"columnOrders"` // per resource key column order
+	ColumnWidths     map[string]int      `json:"columnWidths"` // "<resourceKey>:<colLabel>" -> width in px
+	AutoCheckUpdates *bool               `json:"autoCheckUpdates"`
 }
 
 // DefaultScale is the UI scale used when none (or an invalid one) is stored.
@@ -46,18 +47,21 @@ func DefaultKubeconfigPath() string {
 	return filepath.Join(home, ".kube", "config")
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 // Defaults returns the initial settings.
 func Defaults() Settings {
 	return Settings{
-		Theme:           "system",
-		Scale:           DefaultScale,
-		KubeconfigPaths: []string{DefaultKubeconfigPath()},
-		LastNamespace:   map[string]string{},
-		LogTailLines:    500,
-		LogTimezone:     DefaultTimezone,
-		Pinned:          []string{},
-		ColumnOrders:    map[string][]string{},
-		ColumnWidths:    map[string]int{},
+		Theme:            "system",
+		Scale:            DefaultScale,
+		KubeconfigPaths:  []string{DefaultKubeconfigPath()},
+		LastNamespace:    map[string]string{},
+		LogTailLines:     500,
+		LogTimezone:      DefaultTimezone,
+		Pinned:           []string{},
+		ColumnOrders:     map[string][]string{},
+		ColumnWidths:     map[string]int{},
+		AutoCheckUpdates: boolPtr(true),
 	}
 }
 
@@ -83,6 +87,9 @@ func (st *Settings) normalize() {
 	}
 	if st.ColumnWidths == nil {
 		st.ColumnWidths = map[string]int{}
+	}
+	if st.AutoCheckUpdates == nil {
+		st.AutoCheckUpdates = boolPtr(true)
 	}
 }
 

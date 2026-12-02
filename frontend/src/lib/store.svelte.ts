@@ -71,6 +71,7 @@ const defaultSettings: SettingsData = {
   pinned: [],
   columnOrders: {},
   columnWidths: {},
+  autoCheckUpdates: true,
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
@@ -106,6 +107,7 @@ class AppState {
   editOnOpen = $state(false);
   cancelYamlEdit: (() => void) | null = null;
   reconnectNonce = $state(0);
+  checkingUpdate = $state(false);
   now = $state(Date.now());
   #nav = $state<NavState>({ entries: [], index: -1 });
   #pageTabSeq = 0;
@@ -146,7 +148,9 @@ class AppState {
       if (this.#ticks % 5 === 0) this.#probeCluster();
       this.#refreshClusterStatus();
     }, 1000);
-    setInterval(() => void this.#checkForUpdates(), 6 * 60 * 60 * 1000);
+    setInterval(() => {
+      if (this.settings.autoCheckUpdates !== false) void this.checkForUpdates(false);
+    }, 6 * 60 * 60 * 1000);
     try {
       this.settings = { ...defaultSettings, ...((await Settings.Get()) ?? {}) };
     } catch (e) {
@@ -155,24 +159,36 @@ class AppState {
     this.defaultKubeconfigPath = (await Settings.DefaultKubeconfig().catch(() => "")) ?? "";
     this.applyTheme();
     this.applyScale();
-    void this.#checkForUpdates();
+    if (this.settings.autoCheckUpdates !== false) {
+      void this.checkForUpdates(false);
+    }
     await this.loadContexts();
   }
 
-  async #checkForUpdates() {
+  async checkForUpdates(manual = false) {
+    if (this.checkingUpdate) return;
+    this.checkingUpdate = true;
     try {
       const info = await Settings.CheckUpdate();
-      if (!info?.available || !info.latest || !info.url) return;
-      if (info.latest === this.#dismissedUpdateVersion) return;
-      this.#latestNotifiedVersion = info.latest;
-      this.toast(`Update available: ${info.latest}`, "info", {
-        key: "app-update",
-        pinned: true,
-        actionLabel: "View release",
-        actionUrl: info.url,
-      });
-    } catch {
-      // Update checks fail silently when offline or rate-limited.
+      if (info?.available && info.latest && info.url) {
+        if (!manual && info.latest === this.#dismissedUpdateVersion) return;
+        if (manual) this.#dismissedUpdateVersion = "";
+        this.#latestNotifiedVersion = info.latest;
+        this.toast(`Update available: ${info.latest}`, "info", {
+          key: "app-update",
+          pinned: true,
+          actionLabel: "View release",
+          actionUrl: info.url,
+        });
+      } else if (manual) {
+        this.toast(`You're on the latest version (${APP_VERSION})`, "ok", { key: "app-update-status" });
+      }
+    } catch (e) {
+      if (manual) {
+        this.toast(`Could not check for updates: ${errorMessage(e)}`, "error", { key: "app-update-status" });
+      }
+    } finally {
+      this.checkingUpdate = false;
     }
   }
 
