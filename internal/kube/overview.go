@@ -176,20 +176,25 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	wg.Wait()
 
 	cards := make([]HealthCard, 0, 10)
-	cards = append(cards, summarizeNodeHealth(nodes))
-	cards = append(cards, summarizeDeploymentHealth(deps))
-	cards = append(cards, summarizeDaemonSetHealth(ds))
-	cards = append(cards, summarizeStatefulSetHealth(sts))
-	cards = append(cards, summarizeJobHealth(jobs))
-	cards = append(cards, summarizePVHealth(pvs))
-	cards = append(cards, summarizePVCHealth(pvcs))
+	addCard := func(c HealthCard) {
+		if c.Total > 0 {
+			cards = append(cards, c)
+		}
+	}
+	addCard(summarizeNodeHealth(nodes))
+	addCard(summarizeDeploymentHealth(deps))
+	addCard(summarizeDaemonSetHealth(ds))
+	addCard(summarizeStatefulSetHealth(sts))
+	addCard(summarizeJobHealth(jobs))
+	addCard(summarizePVHealth(pvs))
+	addCard(summarizePVCHealth(pvcs))
 	if certs != nil {
-		cards = append(cards, summarizeDynamicReadyHealth("certs", "cert-manager.io", "Certificates", "cert-manager.io/Certificate", "certificate", "certificates", certs))
+		addCard(summarizeDynamicReadyHealth("certs", "cert-manager.io", "Certificates", "cert-manager.io/Certificate", "certificate", "certificates", certs))
 	}
 	if apps != nil {
-		cards = append(cards, summarizeArgoHealth(apps))
+		addCard(summarizeArgoHealth(apps))
 	}
-	if helmCard, ok := summarizeHelmHealth(secrets); ok {
+	if helmCard, ok := summarizeHelmHealth(secrets); ok && helmCard.Total > 0 {
 		cards = append(cards, helmCard)
 	}
 

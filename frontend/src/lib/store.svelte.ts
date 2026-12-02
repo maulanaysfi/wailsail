@@ -216,15 +216,22 @@ class AppState {
 
   async selectContext(
     name: string,
-    opts?: { preserveResourceKey?: string; preserveSelection?: Selection | null; preserveTabs?: boolean },
+    opts?: {
+      preserveResourceKey?: string;
+      preserveSelection?: Selection | null;
+      preserveTabs?: boolean;
+      preserveOverview?: OverviewPage | null;
+    },
   ) {
     const seq = ++this.#hydrateSeq;
     const wantResKey = opts?.preserveResourceKey ?? (this.current ? resourceKey(this.current) : "");
     const wantSelection = opts?.preserveSelection !== undefined ? opts.preserveSelection : (this.context === name ? this.selection : null);
 
     const isSwitch = this.context !== name;
+    const wantOverview: OverviewPage | null =
+      opts?.preserveOverview !== undefined ? opts.preserveOverview : (isSwitch ? "health" : this.overviewPage);
     this.context = name;
-    if (isSwitch) this.overviewPage = null;
+    this.overviewPage = null;
     this.selection = null;
     this.current = null;
     this.resources = [];
@@ -253,7 +260,7 @@ class AppState {
     this.#lastReplyAt = 0;
     this.#refreshClusterStatus();
     try {
-      await this.#hydrateContext(name, wantResKey, wantSelection, seq);
+      await this.#hydrateContext(name, wantResKey, wantSelection, wantOverview, seq);
     } catch (e) {
       if (seq === this.#hydrateSeq && this.context === name) {
         this.#setConnectionError(`Could not connect to ${name || "kubeconfig"}: ${errorMessage(e)}`);
@@ -266,7 +273,13 @@ class AppState {
     }
   }
 
-  async #hydrateContext(name: string, wantResKey: string, wantSelection: Selection | null, seq = ++this.#hydrateSeq) {
+  async #hydrateContext(
+    name: string,
+    wantResKey: string,
+    wantSelection: Selection | null,
+    wantOverview: OverviewPage | null = null,
+    seq = ++this.#hydrateSeq,
+  ) {
     this.#activeHydrateSeq = seq;
     try {
       if (!this.namespace && !(this.settings.lastNamespace && name in this.settings.lastNamespace)) {
@@ -292,7 +305,10 @@ class AppState {
       if (wantSelection && this.current && resourceKey(wantSelection.type) === resourceKey(this.current)) {
         this.selection = { ...wantSelection, type: this.current };
       }
-      if (this.current && this.#nav.entries.length === 0) {
+      if (this.resources.length > 0) {
+        this.overviewPage = wantSelection ? null : wantOverview;
+      }
+      if ((this.overviewPage || this.current) && this.#nav.entries.length === 0) {
         this.#recordNav();
       }
     } finally {
@@ -319,7 +335,7 @@ class AppState {
         if (wasOffline) this.toast(`Connected to ${ctx}`, "ok");
         if (needsHydration) {
           const wantResKey = this.current ? resourceKey(this.current) : "";
-          void this.#hydrateContext(ctx, wantResKey, this.selection)
+          void this.#hydrateContext(ctx, wantResKey, this.selection, this.overviewPage)
             .catch(() => {})
             .finally(() => this.#refreshClusterStatus());
           return;
@@ -508,6 +524,20 @@ class AppState {
     this.#recordNav();
   }
 
+  openNamespacePods(ns: string) {
+    const podRes = this.resources.find((r) => kindKey(r) === "/Pod");
+    if (!podRes) {
+      this.toast("Resource Pod not found in cluster", "info");
+      return;
+    }
+    if (this.namespace !== ns) {
+      this.namespace = ns;
+      const map = { ...(this.settings.lastNamespace ?? {}), [this.context]: ns };
+      this.saveSettings({ lastNamespace: map });
+    }
+    this.selectResource(podRes);
+  }
+
   selectObject(sel: Selection) {
     this.selection = sel;
     this.#recordNav();
@@ -677,8 +707,10 @@ class AppState {
     const prev = this.context;
     const prevResKey = this.current ? resourceKey(this.current) : "";
     const prevSelection = this.selection;
+    const prevOverview = this.overviewPage;
     this.#hydrateSeq++;
     this.context = "";
+    this.overviewPage = null;
     this.current = null;
     this.selection = null;
     this.resources = [];
@@ -701,6 +733,7 @@ class AppState {
         preserveResourceKey: prevResKey,
         preserveSelection: pick === prev ? prevSelection : null,
         preserveTabs: pick === prev,
+        preserveOverview: pick === prev ? prevOverview : "health",
       });
       if (!opts?.connectAsync) await connect;
     } else {

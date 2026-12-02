@@ -12,6 +12,7 @@
 
   let data = $state<ClusterResourcesResult | null>(null);
   let loading = $state(true);
+  let focusedNs = $state("");
   let loadSeq = 0;
   let lastErr = "";
 
@@ -84,7 +85,7 @@
   </div>
 {/snippet}
 
-{#snippet nodeCard(n: NodeSummary)}
+{#snippet nodeCard(n: NodeSummary, badge?: string)}
   <div class="node-card">
     <button
       type="button"
@@ -92,7 +93,12 @@
       onclick={() => app.openNodeDetail(n.name)}
       title={`Inspect Node ${n.name}`}
     >
-      <span class="node-name">{n.name}</span>
+      <span class="node-title">
+        <span class="node-name">{n.name}</span>
+        {#if badge}
+          <span class="pill node-badge">{badge}</span>
+        {/if}
+      </span>
       <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polyline points="9 18 15 12 9 6" />
       </svg>
@@ -145,7 +151,7 @@
         {:else}
           <div class="nodes-grid" class:single={!data.lowestNode}>
             {#if data.highestNode}
-              {@render nodeCard(data.highestNode)}
+              {@render nodeCard(data.highestNode, data.lowestNode ? "Highest usage" : undefined)}
             {/if}
             <div class="avg-col">
               <div class="avg-title">Average</div>
@@ -193,7 +199,7 @@
               </div>
             </div>
             {#if data.lowestNode}
-              {@render nodeCard(data.lowestNode)}
+              {@render nodeCard(data.lowestNode, "Lowest usage")}
             {/if}
           </div>
         {/if}
@@ -217,7 +223,12 @@
             </thead>
             <tbody>
               {#each data.workloads as w (w.namespace)}
-                <tr>
+                <tr
+                  class="workload-row"
+                  class:focused={focusedNs === w.namespace}
+                  onclick={() => (focusedNs = w.namespace)}
+                  ondblclick={() => app.openNamespacePods(w.namespace)}
+                >
                   <td class="col-ns">{w.namespace}</td>
                   <td class="col-pods mono">{w.pods}</td>
                   <td class="col-usage">
@@ -351,7 +362,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(136px, 0.78fr) minmax(0, 1fr);
     gap: var(--space-3);
-    align-items: center;
+    align-items: stretch;
     flex: 1;
   }
   .nodes-grid.single {
@@ -367,6 +378,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    height: 100%;
     padding: var(--space-3);
     background: var(--bg);
     border: 1px solid var(--border);
@@ -387,12 +399,22 @@
     outline-offset: 2px;
     border-radius: var(--radius);
   }
+  .node-title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
   .node-name {
     font-size: 15px;
     font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .node-badge {
+    flex-shrink: 0;
+    font-weight: 400;
   }
   .chev {
     width: 14px;
@@ -407,7 +429,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    margin-top: var(--space-1);
+    margin-top: auto;
+    padding-top: var(--space-1);
   }
   .node-msg {
     display: flex;
@@ -466,6 +489,15 @@
   }
   .workloads-table tbody tr:last-child td {
     border-bottom: 0;
+  }
+  .workloads-table tbody tr.workload-row {
+    cursor: pointer;
+  }
+  .workloads-table tbody tr.workload-row:hover {
+    background: var(--hover);
+  }
+  .workloads-table tbody tr.workload-row.focused {
+    background: var(--selected);
   }
   .col-ns {
     color: var(--text-strong);

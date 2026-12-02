@@ -61,6 +61,11 @@ func TestHealthSummaries(t *testing.T) {
 	if len(gotEvents) != 1 || gotEvents[0].Reason != "BackOff" || gotEvents[0].Count != 3 {
 		t.Fatalf("unexpected overview events: %+v", gotEvents)
 	}
+
+	// Empty resource lists should produce Total == 0 and be omitted from ClusterHealth cards.
+	if emptyCard := summarizePVHealth(nil); emptyCard.Total != 0 {
+		t.Fatalf("expected nil PV list Total=0, got %+v", emptyCard)
+	}
 }
 
 func TestComputeClusterResources(t *testing.T) {

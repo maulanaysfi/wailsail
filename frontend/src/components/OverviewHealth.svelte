@@ -72,42 +72,46 @@
   {#if loading && !data}
     <p class="loading-state">Loading…</p>
   {:else if data}
-    <div class="health-grid">
-      {#each data.cards ?? [] as card (card.id)}
-        <button
-          type="button"
-          class="health-card"
-          onclick={() => app.selectKind(card.targetKind)}
-          title={`Open ${card.title}`}
-        >
-          <div class="card-head">
-            <div class="card-titles">
-              {#if card.subtitle}
-                <span class="card-sub">{card.subtitle}</span>
-              {/if}
-              <span class="card-title">{card.title}</span>
+    {#if (data.cards?.length ?? 0) === 0}
+      <p class="muted empty-cards">No resources found in cluster.</p>
+    {:else}
+      <div class="health-grid">
+        {#each data.cards ?? [] as card (card.id)}
+          <button
+            type="button"
+            class="health-card"
+            onclick={() => app.selectKind(card.targetKind)}
+            title={`Open ${card.title}`}
+          >
+            <div class="card-head">
+              <div class="card-titles">
+                {#if card.subtitle}
+                  <span class="card-sub">{card.subtitle}</span>
+                {/if}
+                <span class="card-title">{card.title}</span>
+              </div>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
             </div>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </div>
-          <div class="hbar-track">
-            <div
-              class={`hbar-fill tone-bg-${card.tone}`}
-              style={`width:${cardPct(card.healthy, card.total)}%`}
-            ></div>
-          </div>
-          <div class="card-metric">
-            <span class="metric-num">{card.healthy} / {card.total}</span>
-            <span class="metric-verb">{card.verb}</span>
-          </div>
-          <div class="card-note">
-            <span class={`status-dot dot-${card.tone}`}></span>
-            <span>{card.note}</span>
-          </div>
-        </button>
-      {/each}
-    </div>
+            <div class="hbar-track">
+              <div
+                class={`hbar-fill tone-bg-${card.tone}`}
+                style={`width:${cardPct(card.healthy, card.total)}%`}
+              ></div>
+            </div>
+            <div class="card-metric">
+              <span class="metric-num">{card.healthy} / {card.total}</span>
+              <span class="metric-verb">{card.verb}</span>
+            </div>
+            <div class="card-note">
+              <span class={`status-dot dot-${card.tone}`}></span>
+              <span>{card.note}</span>
+            </div>
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     <section class="panel-box events-panel">
       <div class="events-head">
@@ -391,5 +395,9 @@
   }
   .muted {
     color: var(--muted);
+  }
+  .empty-cards {
+    margin: 0;
+    font-size: 12.5px;
   }
 </style>
