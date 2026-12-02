@@ -11,6 +11,29 @@ export interface ApplyResult {
 }
 
 /**
+ * ClusterHealthResult bundles resource health cards and recent warning/restart activity.
+ */
+export interface ClusterHealthResult {
+    "cards": HealthCard[] | null;
+    "events": OverviewEvent[] | null;
+    "hours": number;
+}
+
+/**
+ * ClusterResourcesResult bundles cluster, node (highest/average/lowest), and per-namespace usage.
+ */
+export interface ClusterResourcesResult {
+    "metricsAvailable": boolean;
+    "usage": ResourceGauge[] | null;
+    "allocation": ResourceGauge[] | null;
+    "highestNode"?: NodeSummary | null;
+    "lowestNode"?: NodeSummary | null;
+    "nodeAverage": NodeAverageSummary;
+    "nodeCount": number;
+    "workloads": NamespaceWorkloadUsage[] | null;
+}
+
+/**
  * ContainerInfo describes a container in a pod.
  */
 export interface ContainerInfo {
@@ -106,6 +129,21 @@ export interface EventInfo {
 }
 
 /**
+ * HealthCard summarizes the health count and status of one cluster resource category.
+ */
+export interface HealthCard {
+    "id": string;
+    "subtitle"?: string;
+    "title": string;
+    "targetKind": string;
+    "healthy": number;
+    "total": number;
+    "verb": string;
+    "tone": string;
+    "note": string;
+}
+
+/**
  * HelmReleaseDetail bundles full inspection data for a selected Helm release.
  */
 export interface HelmReleaseDetail {
@@ -139,6 +177,49 @@ export interface HelmRevisionInfo {
 }
 
 /**
+ * NamespaceWorkloadUsage holds live pod count and cluster-relative CPU/memory usage for a namespace.
+ */
+export interface NamespaceWorkloadUsage {
+    "namespace": string;
+    "pods": number;
+    "cpuMilli": number;
+    "memoryBytes": number;
+    "cpuClusterPct": number;
+    "memoryClusterPct": number;
+    "cpuTone": string;
+    "memoryTone": string;
+}
+
+/**
+ * NodeAlertLine describes one health or threshold line on a Node summary card.
+ */
+export interface NodeAlertLine {
+    "text": string;
+    "tone": string;
+}
+
+/**
+ * NodeAverageSummary holds cluster-wide mean node percentages (inclusive of min and max nodes).
+ */
+export interface NodeAverageSummary {
+    "cpuPct": number;
+    "memoryPct": number;
+    "podsPct": number;
+    "metricsAvailable": boolean;
+}
+
+/**
+ * NodeSummary describes CPU, memory, pod usage and health notes for a single Node.
+ */
+export interface NodeSummary {
+    "name": string;
+    "cpu": ResourceGauge;
+    "memory": ResourceGauge;
+    "pods": ResourceGauge;
+    "messages": NodeAlertLine[] | null;
+}
+
+/**
  * ObjectDetail bundles the structured object, its YAML representation,
  * neated YAML, related Kubernetes events, and live container metrics.
  */
@@ -152,11 +233,37 @@ export interface ObjectDetail {
 }
 
 /**
+ * OverviewEvent describes a recent cluster warning event or container restart.
+ */
+export interface OverviewEvent {
+    "kind": string;
+    "namespace": string;
+    "name": string;
+    "reason": string;
+    "message": string;
+    "count": number;
+    "lastSeen": string;
+    "tone": string;
+}
+
+/**
  * PodMetricsResult holds container metrics for pods and whether metrics.k8s.io responded.
  */
 export interface PodMetricsResult {
     "available": boolean;
     "metrics": { [_ in string]?: ContainerMetrics } | null;
+}
+
+/**
+ * ResourceGauge represents a single labeled usage or allocation progress metric.
+ */
+export interface ResourceGauge {
+    "label": string;
+    "usedText": string;
+    "totalText": string;
+    "pct": number;
+    "tone": string;
+    "available": boolean;
 }
 
 /**

@@ -79,7 +79,7 @@ const sections: { name: string; kinds: string[] }[] = [
   },
 ];
 
-export const defaultExpandedGroups = new Set(["Cluster", "Helm", "Workloads", "Network", "Storage", "Config"]);
+export const defaultExpandedGroups = new Set(["Overview", "Cluster", "Helm", "Workloads", "Network", "Storage", "Config"]);
 
 // Built-in Kubernetes API groups (non-CRD).
 const nativeGroups = new Set([

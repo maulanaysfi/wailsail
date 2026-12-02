@@ -23,6 +23,8 @@ import {
 
 export type { PageTab, Selection } from "./tabs";
 
+export type OverviewPage = "health" | "resources";
+
 export type DockStatus = "connecting" | "connected" | "disconnected";
 
 export type DockTab =
@@ -75,7 +77,7 @@ const defaultSettings: SettingsData = {
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.3.3 (beta)";
+export const APP_VERSION = "v0.4.0 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
@@ -88,6 +90,7 @@ class AppState {
   resources = $state<ResourceType[]>([]);
   resourcesLoading = $state(false);
   current = $state<ResourceType | null>(null);
+  overviewPage = $state<OverviewPage | null>(null);
   selection = $state<Selection | null>(null);
   pageTabs = $state<PageTab[]>([]);
   activePageTab = $state<string | null>(null);
@@ -213,14 +216,22 @@ class AppState {
 
   async selectContext(
     name: string,
-    opts?: { preserveResourceKey?: string; preserveSelection?: Selection | null; preserveTabs?: boolean },
+    opts?: {
+      preserveResourceKey?: string;
+      preserveSelection?: Selection | null;
+      preserveTabs?: boolean;
+      preserveOverview?: OverviewPage | null;
+    },
   ) {
     const seq = ++this.#hydrateSeq;
     const wantResKey = opts?.preserveResourceKey ?? (this.current ? resourceKey(this.current) : "");
     const wantSelection = opts?.preserveSelection !== undefined ? opts.preserveSelection : (this.context === name ? this.selection : null);
 
     const isSwitch = this.context !== name;
+    const wantOverview: OverviewPage | null =
+      opts?.preserveOverview !== undefined ? opts.preserveOverview : (isSwitch ? "health" : this.overviewPage);
     this.context = name;
+    this.overviewPage = null;
     this.selection = null;
     this.current = null;
     this.resources = [];
@@ -249,7 +260,7 @@ class AppState {
     this.#lastReplyAt = 0;
     this.#refreshClusterStatus();
     try {
-      await this.#hydrateContext(name, wantResKey, wantSelection, seq);
+      await this.#hydrateContext(name, wantResKey, wantSelection, wantOverview, seq);
     } catch (e) {
       if (seq === this.#hydrateSeq && this.context === name) {
         this.#setConnectionError(`Could not connect to ${name || "kubeconfig"}: ${errorMessage(e)}`);
@@ -262,7 +273,13 @@ class AppState {
     }
   }
 
-  async #hydrateContext(name: string, wantResKey: string, wantSelection: Selection | null, seq = ++this.#hydrateSeq) {
+  async #hydrateContext(
+    name: string,
+    wantResKey: string,
+    wantSelection: Selection | null,
+    wantOverview: OverviewPage | null = null,
+    seq = ++this.#hydrateSeq,
+  ) {
     this.#activeHydrateSeq = seq;
     try {
       if (!this.namespace && !(this.settings.lastNamespace && name in this.settings.lastNamespace)) {
@@ -288,7 +305,10 @@ class AppState {
       if (wantSelection && this.current && resourceKey(wantSelection.type) === resourceKey(this.current)) {
         this.selection = { ...wantSelection, type: this.current };
       }
-      if (this.current && this.#nav.entries.length === 0) {
+      if (this.resources.length > 0) {
+        this.overviewPage = wantSelection ? null : wantOverview;
+      }
+      if ((this.overviewPage || this.current) && this.#nav.entries.length === 0) {
         this.#recordNav();
       }
     } finally {
@@ -315,7 +335,7 @@ class AppState {
         if (wasOffline) this.toast(`Connected to ${ctx}`, "ok");
         if (needsHydration) {
           const wantResKey = this.current ? resourceKey(this.current) : "";
-          void this.#hydrateContext(ctx, wantResKey, this.selection)
+          void this.#hydrateContext(ctx, wantResKey, this.selection, this.overviewPage)
             .catch(() => {})
             .finally(() => this.#refreshClusterStatus());
           return;
@@ -377,6 +397,13 @@ class AppState {
   }
 
   #recordNav() {
+    if (this.overviewPage) {
+      this.#nav = pushNavEntry(this.#nav, {
+        resourceKey: `overview:${this.overviewPage}`,
+        selection: null,
+      });
+      return;
+    }
     if (!this.current) return;
     const entry: NavEntry = {
       resourceKey: resourceKey(this.current),
@@ -392,8 +419,14 @@ class AppState {
   }
 
   #applyNavEntry(entry: NavEntry) {
+    if (entry.resourceKey === "overview:health" || entry.resourceKey === "overview:resources") {
+      this.overviewPage = entry.resourceKey.slice("overview:".length) as OverviewPage;
+      this.selection = null;
+      return;
+    }
     const res = this.resources.find((r) => resourceKey(r) === entry.resourceKey);
     if (!res) return;
+    this.overviewPage = null;
     this.current = res;
     if (!entry.selection) {
       this.selection = null;
@@ -458,10 +491,51 @@ class AppState {
   }
 
   selectResource(r: ResourceType) {
+    this.overviewPage = null;
     this.current = r;
     this.selection = null;
     this.activePageTab = null;
     this.#recordNav();
+  }
+
+  selectOverview(page: OverviewPage) {
+    this.overviewPage = page;
+    this.selection = null;
+    this.activePageTab = null;
+    this.#recordNav();
+  }
+
+  selectKind(targetKindKey: string) {
+    const target = this.resources.find((r) => kindKey(r) === targetKindKey);
+    if (target) {
+      this.selectResource(target);
+    } else {
+      this.toast(`Resource ${targetKindKey.split("/").pop() || targetKindKey} not found in cluster`, "info");
+    }
+  }
+
+  openNodeDetail(name: string) {
+    const nodeRes = this.resources.find((r) => kindKey(r) === "/Node");
+    if (!nodeRes) return;
+    this.overviewPage = null;
+    this.current = nodeRes;
+    this.selection = { type: nodeRes, namespace: "", name };
+    this.activePageTab = null;
+    this.#recordNav();
+  }
+
+  openNamespacePods(ns: string) {
+    const podRes = this.resources.find((r) => kindKey(r) === "/Pod");
+    if (!podRes) {
+      this.toast("Resource Pod not found in cluster", "info");
+      return;
+    }
+    if (this.namespace !== ns) {
+      this.namespace = ns;
+      const map = { ...(this.settings.lastNamespace ?? {}), [this.context]: ns };
+      this.saveSettings({ lastNamespace: map });
+    }
+    this.selectResource(podRes);
   }
 
   selectObject(sel: Selection) {
@@ -633,8 +707,10 @@ class AppState {
     const prev = this.context;
     const prevResKey = this.current ? resourceKey(this.current) : "";
     const prevSelection = this.selection;
+    const prevOverview = this.overviewPage;
     this.#hydrateSeq++;
     this.context = "";
+    this.overviewPage = null;
     this.current = null;
     this.selection = null;
     this.resources = [];
@@ -657,6 +733,7 @@ class AppState {
         preserveResourceKey: prevResKey,
         preserveSelection: pick === prev ? prevSelection : null,
         preserveTabs: pick === prev,
+        preserveOverview: pick === prev ? prevOverview : "health",
       });
       if (!opts?.connectAsync) await connect;
     } else {

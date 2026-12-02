@@ -8,15 +8,24 @@ export {
 
 export type {
     ApplyResult,
+    ClusterHealthResult,
+    ClusterResourcesResult,
     ContainerInfo,
     ContainerMetrics,
     ContainerPort,
     ContextInfo,
     EventInfo,
+    HealthCard,
     HelmReleaseDetail,
     HelmRevisionInfo,
+    NamespaceWorkloadUsage,
+    NodeAlertLine,
+    NodeAverageSummary,
+    NodeSummary,
     ObjectDetail,
+    OverviewEvent,
     PodMetricsResult,
+    ResourceGauge,
     ResourceRef,
     ResourceType
 } from "./models.js";

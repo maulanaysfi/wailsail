@@ -17,6 +17,13 @@ export type {
   EventInfo,
   ContainerMetrics,
   HelmReleaseDetail,
+  ClusterHealthResult,
+  HealthCard,
+  OverviewEvent,
+  ClusterResourcesResult,
+  ResourceGauge,
+  NodeSummary,
+  NamespaceWorkloadUsage,
 } from "../../bindings/wailsail/internal/kube";
 export type { Forward } from "../../bindings/wailsail/internal/portforward";
 export type { Settings as SettingsData } from "../../bindings/wailsail/internal/settings";

@@ -9,7 +9,15 @@
   const themeLabel: Record<string, string> = { system: "System", light: "Light", dark: "Dark" };
   const theme = $derived(themeLabel[app.settings.theme] ? app.settings.theme : "system");
   const nextTheme: Record<string, string> = { system: "Light", light: "Dark", dark: "System" };
-  const mainTabLabel = $derived(app.current ? abbreviateKind(app.current.kind) : "Resources");
+  const mainTabLabel = $derived(
+    app.overviewPage === "health"
+      ? "Health"
+      : app.overviewPage === "resources"
+        ? "Resources"
+        : app.current
+          ? abbreviateKind(app.current.kind)
+          : "Resources",
+  );
   const nsOptions = $derived([
     { value: "", label: "All namespaces" },
     ...(app.namespace && !app.namespaces.includes(app.namespace) ? [{ value: app.namespace, label: app.namespace }] : []),
@@ -23,7 +31,7 @@
     ariaLabel="Namespace"
     value={app.namespace}
     options={nsOptions}
-    disabled={!app.current?.namespaced}
+    disabled={!!app.overviewPage || !app.current?.namespaced}
     onchange={(ns) => app.selectNamespace(ns)}
   />
 
