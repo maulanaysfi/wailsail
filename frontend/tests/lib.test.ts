@@ -8,6 +8,8 @@ import {
   clearMeasureTextCache,
   compareCells,
   decodeBase64Text,
+  eventReasonTone,
+  eventTypeTone,
   formatCPUMilli,
   formatLogTimestamp,
   formatMemoryBytes,
@@ -669,4 +671,19 @@ test("format and resource helpers handle age, cell sorting, quantities, and abbr
   assert.equal(abbreviateKind("Pod"), "Pod");
   assert.equal(resourceKey({ group: "apps", resource: "deployments" }), "apps/deployments");
   assert.equal(kindKey({ group: "", kind: "Pod" }), "/Pod");
+});
+
+test("eventTypeTone and eventReasonTone color Warning, Normal, and critical reasons", () => {
+  assert.equal(eventTypeTone("Warning"), "warn");
+  assert.equal(eventTypeTone("Normal"), "muted");
+  assert.equal(eventTypeTone(""), "");
+
+  assert.equal(eventReasonTone("BackOff", "Warning"), "bad");
+  assert.equal(eventReasonTone("FailedScheduling", "Warning"), "bad");
+  assert.equal(eventReasonTone("Unhealthy", "Warning"), "bad");
+  assert.equal(eventReasonTone("Evicted", "Warning"), "bad");
+  assert.equal(eventReasonTone("ProvisioningFailed", "Warning"), "warn");
+  assert.equal(eventReasonTone("Killing", "Normal"), "muted");
+  assert.equal(eventReasonTone("Pulled", "Normal"), "muted");
+  assert.equal(eventReasonTone("OOMKilled"), "bad");
 });

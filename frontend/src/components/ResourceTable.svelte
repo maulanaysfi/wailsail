@@ -18,6 +18,8 @@
     buildResourceMeter,
     clearMeasureTextCache,
     compareCells,
+    eventReasonTone,
+    eventTypeTone,
     formatCPUMilli,
     formatMemoryBytes,
     measureTextWidth,
@@ -59,6 +61,8 @@
   let fontGen = $state(0);
   let focusedKey = $state("");
   let menu = $state<{ row: Row; x: number; y: number } | null>(null);
+  let expandedMsgs = $state<Record<string, boolean>>({});
+  let truncatedMsgs = $state<Record<string, boolean>>({});
 
   $effect(() => {
     if (typeof document === "undefined" || !document.fonts) return;
@@ -76,6 +80,7 @@
   const allNamespaces = $derived(!!app.current?.namespaced && app.namespace === "");
   const curKindKey = $derived(app.current ? kindKey(app.current) : "");
   const isPod = $derived(curKindKey === "/Pod");
+  const isEvent = $derived(curKindKey === "/Event");
   const resScopeKey = $derived(app.current ? resourceKey(app.current) : "_");
 
   // Start a watch whenever the context, resource type, namespace or reconnect state changes.
@@ -97,6 +102,8 @@
       if (gridEl) gridEl.scrollTop = 0;
       focusedKey = "";
       menu = null;
+      expandedMsgs = {};
+      truncatedMsgs = {};
       version++;
     });
     const reportWatchError = (msg: string) => {
@@ -222,12 +229,14 @@
     get: (r: Row) => string;
     meter?: "cpu" | "memory";
     status?: boolean;
+    eventCol?: "type" | "reason" | "message";
   }
 
   function defaultWidthFor(name: string, index: number): number {
     const n = name.toLowerCase();
     if (index === 0 || n === "name") return 240;
     if (n === "namespace") return 136;
+    if (n === "message") return 360;
     if (n === "cpu usage" || n === "memory usage") return 168;
     if (n === "ready" || n === "restarts" || n === "age" || n === "revision" || n === "desired" || n === "current" || n === "up-to-date" || n === "available") return 88;
     if (n === "status" || n === "phase" || n === "type" || n === "roles" || n === "app version") return 120;
@@ -235,6 +244,38 @@
     if (n === "node" || n === "nominated node") return 168;
     if (n === "containers" || n === "images" || n === "selector" || n === "ports" || n === "chart") return 200;
     return 144;
+  }
+
+  const eventTypeColIdx = $derived.by(() => {
+    if (!isEvent) return -1;
+    return columns.findIndex((c) => c.name.toLowerCase() === "type");
+  });
+
+  function toggleMsg(key: string) {
+    expandedMsgs = { ...expandedMsgs, [key]: !expandedMsgs[key] };
+  }
+
+  function detectOverflow(el: HTMLElement, key: string) {
+    let curKey = key;
+    const measure = () => {
+      if (expandedMsgs[curKey]) return;
+      const isOver = el.scrollWidth > el.clientWidth + 1;
+      if (!!truncatedMsgs[curKey] !== isOver) {
+        truncatedMsgs = { ...truncatedMsgs, [curKey]: isOver };
+      }
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    requestAnimationFrame(measure);
+    return {
+      update(nextKey: string) {
+        curKey = nextKey;
+        requestAnimationFrame(measure);
+      },
+      destroy() {
+        ro?.disconnect();
+      },
+    };
   }
 
   const baseCols = $derived.by<DisplayCol[]>(() => {
@@ -262,7 +303,17 @@
     let insertedUsage = false;
 
     columns.forEach((c, i) => {
+      const lowerName = c.name.toLowerCase();
       const isStatus = c.name === "Status" || c.name === "Phase";
+      const eventCol = isEvent
+        ? lowerName === "type"
+          ? "type"
+          : lowerName === "reason"
+            ? "reason"
+            : lowerName === "message"
+              ? "message"
+              : undefined
+        : undefined;
       out.push({
         key: `c${i}`,
         id: c.name,
@@ -270,6 +321,7 @@
         defaultWidth: defaultWidthFor(c.name, i),
         get: (r) => r.cells[i] ?? "",
         status: isStatus,
+        eventCol,
       });
       if (i === 0 && allNamespaces) {
         out.push({
@@ -579,9 +631,11 @@
         {#if first > 0}<tr class="spacer" style={`height:${first * ROW_H}px`}></tr>{/if}
         {#each visible as r (r.key)}
           {@const unready = unreadyWorkloadCells(curKindKey, r.cells, workloadColIdx)}
+          {@const rowMsgExpanded = isEvent && !!expandedMsgs[r.key]}
           <tr
             class:selected={isSelected(r)}
             class:focused={focusedKey === r.key}
+            class:row-expanded={rowMsgExpanded}
             onclick={() => (focusedKey = r.key)}
             ondblclick={() => {
               focusedKey = r.key;
@@ -592,6 +646,33 @@
             {#each displayCols as c (c.key)}
               {#if c.meter}
                 <td>{@render cellMeter(podMeterFor(r, c.meter), maxMeterPx[c.meter])}</td>
+              {:else if c.eventCol === "message"}
+                {@const v = c.get(r)}
+                {@const canToggle = !!truncatedMsgs[r.key] || rowMsgExpanded}
+                <td class="msg-col">
+                  <div class="msg-cell">
+                    <span
+                      class="msg-cell-text"
+                      class:expanded={rowMsgExpanded}
+                      use:detectOverflow={r.key}
+                    >{v}</span>
+                    {#if canToggle}
+                      <button
+                        type="button"
+                        class="msg-toggle"
+                        class:active={rowMsgExpanded}
+                        aria-expanded={rowMsgExpanded}
+                        aria-label={rowMsgExpanded ? "Collapse message" : "Expand message"}
+                        title={rowMsgExpanded ? "Collapse message" : "Expand message"}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          toggleMsg(r.key);
+                        }}
+                        ondblclick={(e) => e.stopPropagation()}
+                      >…</button>
+                    {/if}
+                  </div>
+                </td>
               {:else}
                 {@const v = c.get(r)}
                 {@const isName = c.key === "c0" || c.key === "name"}
@@ -599,9 +680,17 @@
                   (isName && unready.name) ||
                   (c.id.toLowerCase() === "ready" && unready.ready) ||
                   (c.id.toLowerCase() === "completions" && unready.completions)}
+                {@const evTone =
+                  c.eventCol === "type"
+                    ? eventTypeTone(v)
+                    : c.eventCol === "reason"
+                      ? eventReasonTone(v, eventTypeColIdx >= 0 ? (r.cells[eventTypeColIdx] ?? "") : "")
+                      : ""}
+                {@const statusTone = c.status ? toneFor(v) : ""}
                 <td
-                  class={`${c.status ? `tone-${toneFor(v)}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
+                  class={`${statusTone ? `tone-${statusTone}` : ""}${evTone ? ` tone-${evTone}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
                   class:name-col={isName}
+                  class:event-reason-col={c.eventCol === "reason"}
                 >{v}</td>
               {/if}
             {/each}
@@ -759,6 +848,14 @@
     cursor: pointer;
     background: var(--bg);
   }
+  tbody tr.row-expanded {
+    height: auto;
+  }
+  tbody tr.row-expanded td {
+    vertical-align: top;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
   tbody tr:not(.spacer):hover {
     background: var(--hover);
   }
@@ -774,6 +871,59 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: clip;
+  }
+  td.event-reason-col {
+    font-family: var(--mono);
+    font-weight: 500;
+  }
+  td.msg-col {
+    padding-right: var(--space-1);
+  }
+  .msg-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  tbody tr.row-expanded .msg-cell {
+    align-items: flex-start;
+  }
+  .msg-cell-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: clip;
+    white-space: nowrap;
+  }
+  .msg-cell-text.expanded {
+    white-space: normal;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .msg-toggle {
+    flex-shrink: 0;
+    min-height: 0;
+    height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .msg-toggle:hover,
+  .msg-toggle.active {
+    color: var(--text-strong);
+    border-color: var(--muted);
+    background: var(--hover);
+  }
+  .msg-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   td.name-col {
     color: var(--text-strong);

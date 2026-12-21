@@ -77,7 +77,7 @@ const defaultSettings: SettingsData = {
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.4.0 (beta)";
+export const APP_VERSION = "v0.4.1 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
@@ -613,6 +613,7 @@ class AppState {
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);
       return;
     }
+    this.overviewPage = null;
     this.current = sel.type;
     this.selection = sel;
     this.#recordNav();
@@ -621,6 +622,21 @@ class AppState {
   jumpToResource(ref: { apiVersion?: string; kind: string; name: string } | undefined | null, namespace: string) {
     const sel = this.#resolveTarget(ref, namespace);
     if (sel) this.#navigateToSelection(sel);
+  }
+
+  async jumpToResourceIfExists(
+    ref: { apiVersion?: string; kind: string; name: string } | undefined | null,
+    namespace: string,
+  ) {
+    const sel = this.#resolveTarget(ref, namespace);
+    if (!sel || !this.context) return;
+    try {
+      await Kube.CheckObject(this.context, refOf(sel.type), sel.namespace, sel.name);
+    } catch (e) {
+      this.toast(errorMessage(e), "error");
+      return;
+    }
+    this.#navigateToSelection(sel);
   }
 
   jumpToOwner(owner: { apiVersion?: string; kind: string; name: string } | undefined | null, namespace: string) {

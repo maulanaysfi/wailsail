@@ -66,6 +66,40 @@ func TestHealthSummaries(t *testing.T) {
 	if emptyCard := summarizePVHealth(nil); emptyCard.Total != 0 {
 		t.Fatalf("expected nil PV list Total=0, got %+v", emptyCard)
 	}
+
+	// Helm metadata-only summary picks latest revision per (namespace, name).
+	helmMeta := &metav1.PartialObjectMetadataList{Items: []metav1.PartialObjectMetadata{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "sh.helm.release.v1.web.v1", Labels: map[string]string{"name": "web", "version": "1", "status": "failed"}}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "sh.helm.release.v1.web.v2", Labels: map[string]string{"name": "web", "version": "2", "status": "deployed"}}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "db", Name: "sh.helm.release.v1.pg.v1", Labels: map[string]string{"name": "pg", "version": "1", "status": "failed"}}},
+	}}
+	helmCard, ok := summarizeHelmHealthMeta(helmMeta)
+	if !ok || helmCard.Healthy != 1 || helmCard.Total != 2 || helmCard.Tone != "warn" {
+		t.Fatalf("unexpected helm metadata card (ok=%v): %+v", ok, helmCard)
+	}
+	// Missing labels should signal fallback to full Secret decode.
+	incompleteMeta := &metav1.PartialObjectMetadataList{Items: []metav1.PartialObjectMetadata{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "sh.helm.release.v1.web.v1", Labels: map[string]string{"owner": "helm"}}},
+	}}
+	if _, ok := summarizeHelmHealthMeta(incompleteMeta); ok {
+		t.Fatalf("expected incomplete helm metadata to return ok=false for fallback")
+	}
+
+	// Cached event snapshot filtering respects requested trailing window.
+	snapshotEvents := []OverviewEvent{
+		{Name: "recent", LastSeen: now.Add(-30 * time.Minute).Format(time.RFC3339)},
+		{Name: "mid", LastSeen: now.Add(-4 * time.Hour).Format(time.RFC3339)},
+		{Name: "old", LastSeen: now.Add(-12 * time.Hour).Format(time.RFC3339)},
+	}
+	if f1 := filterOverviewEventsByCutoff(snapshotEvents, now.Add(-1*time.Hour)); len(f1) != 1 || f1[0].Name != "recent" {
+		t.Fatalf("expected 1 event within 1h, got %+v", f1)
+	}
+	if f7 := filterOverviewEventsByCutoff(snapshotEvents, now.Add(-7*time.Hour)); len(f7) != 2 {
+		t.Fatalf("expected 2 events within 7h, got %+v", f7)
+	}
+	if f24 := filterOverviewEventsByCutoff(snapshotEvents, now.Add(-24*time.Hour)); len(f24) != 3 {
+		t.Fatalf("expected 3 events within 24h, got %+v", f24)
+	}
 }
 
 func TestComputeClusterResources(t *testing.T) {

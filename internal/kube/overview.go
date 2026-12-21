@@ -109,6 +109,26 @@ type ClusterResourcesResult struct {
 	Workloads        []NamespaceWorkloadUsage `json:"workloads"`
 }
 
+const (
+	acceptPartialMetaList = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io"
+	crdCacheTTL           = 5 * time.Minute
+	healthCacheTTL        = 10 * time.Second
+	defaultSnapshotHours  = 24
+)
+
+type crdCacheEntry struct {
+	gvr       schema.GroupVersionResource
+	found     bool
+	checkedAt time.Time
+}
+
+type healthSnapshot struct {
+	fetchedAt time.Time
+	maxHours  int
+	cards     []HealthCard
+	events    []OverviewEvent
+}
+
 // ClusterHealth aggregates health counts across core resources, optional CRDs/Helm,
 // and warning events / pod restarts within the trailing hours window.
 func (s *Service) ClusterHealth(contextName string, hours int) (ClusterHealthResult, error) {
@@ -119,7 +139,89 @@ func (s *Service) ClusterHealth(contextName string, hours int) (ClusterHealthRes
 	if hours <= 0 {
 		hours = 7
 	}
-	return s.computeClusterHealth(c, hours, time.Now().UTC()), nil
+	now := time.Now().UTC()
+
+	s.overviewMu.Lock()
+	if snap, ok := s.healthCache[c]; ok && now.Sub(snap.fetchedAt) < healthCacheTTL && snap.maxHours >= hours {
+		cards := snap.cards
+		events := filterOverviewEventsByCutoff(snap.events, now.Add(-time.Duration(hours)*time.Hour))
+		s.overviewMu.Unlock()
+		return ClusterHealthResult{Cards: cards, Events: events, Hours: hours}, nil
+	}
+	s.overviewMu.Unlock()
+
+	windowHours := defaultSnapshotHours
+	if hours > windowHours {
+		windowHours = hours
+	}
+	full := s.computeClusterHealth(c, windowHours, now)
+
+	s.overviewMu.Lock()
+	if s.healthCache == nil {
+		s.healthCache = map[*Clients]healthSnapshot{}
+	}
+	s.healthCache[c] = healthSnapshot{
+		fetchedAt: now,
+		maxHours:  windowHours,
+		cards:     full.Cards,
+		events:    full.Events,
+	}
+	s.overviewMu.Unlock()
+
+	return ClusterHealthResult{
+		Cards:  full.Cards,
+		Events: filterOverviewEventsByCutoff(full.Events, now.Add(-time.Duration(hours)*time.Hour)),
+		Hours:  hours,
+	}, nil
+}
+
+func (s *Service) lookupOptionalCRD(c *Clients, gk schema.GroupKind, now time.Time) (schema.GroupVersionResource, bool) {
+	if c.Dynamic == nil || c.Mapper == nil {
+		return schema.GroupVersionResource{}, false
+	}
+	s.overviewMu.Lock()
+	if byGK := s.crdCache[c]; byGK != nil {
+		if entry, ok := byGK[gk]; ok && now.Sub(entry.checkedAt) < crdCacheTTL {
+			s.overviewMu.Unlock()
+			return entry.gvr, entry.found
+		}
+	}
+	s.overviewMu.Unlock()
+
+	m, err := c.Mapper.RESTMapping(gk)
+	entry := crdCacheEntry{checkedAt: now}
+	if err == nil {
+		entry.gvr = m.Resource
+		entry.found = true
+	}
+
+	s.overviewMu.Lock()
+	if s.crdCache == nil {
+		s.crdCache = map[*Clients]map[schema.GroupKind]crdCacheEntry{}
+	}
+	if s.crdCache[c] == nil {
+		s.crdCache[c] = map[schema.GroupKind]crdCacheEntry{}
+	}
+	s.crdCache[c][gk] = entry
+	s.overviewMu.Unlock()
+	return entry.gvr, entry.found
+}
+
+func filterOverviewEventsByCutoff(events []OverviewEvent, cutoff time.Time) []OverviewEvent {
+	if len(events) == 0 {
+		return nil
+	}
+	cutoffStr := cutoff.UTC().Format(time.RFC3339)
+	out := make([]OverviewEvent, 0, len(events))
+	for _, ev := range events {
+		if ev.LastSeen >= cutoffStr {
+			out = append(out, ev)
+		}
+		if len(out) >= 100 {
+			break
+		}
+	}
+	return out
 }
 
 func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) ClusterHealthResult {
@@ -127,18 +229,19 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	defer cancel()
 
 	var (
-		nodes   *corev1.NodeList
-		deps    *appsv1.DeploymentList
-		ds      *appsv1.DaemonSetList
-		sts     *appsv1.StatefulSetList
-		jobs    *batchv1.JobList
-		pvs     *corev1.PersistentVolumeList
-		pvcs    *corev1.PersistentVolumeClaimList
-		pods    *corev1.PodList
-		events  *corev1.EventList
-		secrets *corev1.SecretList
-		certs   *unstructured.UnstructuredList
-		apps    *unstructured.UnstructuredList
+		nodes    *corev1.NodeList
+		deps     *appsv1.DeploymentList
+		ds       *appsv1.DaemonSetList
+		sts      *appsv1.StatefulSetList
+		jobs     *batchv1.JobList
+		pvs      *corev1.PersistentVolumeList
+		pvcs     *corev1.PersistentVolumeClaimList
+		pods     *corev1.PodList
+		events   *corev1.EventList
+		helmCard HealthCard
+		hasHelm  bool
+		certs    *unstructured.UnstructuredList
+		apps     *unstructured.UnstructuredList
 	)
 
 	var wg sync.WaitGroup
@@ -151,27 +254,28 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	go func() { defer wg.Done(); pvs, _ = c.Typed.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); pvcs, _ = c.Typed.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); pods, _ = c.Typed.CoreV1().Pods("").List(ctx, metav1.ListOptions{}) }()
-	go func() { defer wg.Done(); events, _ = c.Typed.CoreV1().Events("").List(ctx, metav1.ListOptions{}) }()
 	go func() {
 		defer wg.Done()
-		secrets, _ = c.Typed.CoreV1().Secrets("").List(ctx, metav1.ListOptions{LabelSelector: "owner=helm"})
+		events, _ = c.Typed.CoreV1().Events("").List(ctx, metav1.ListOptions{FieldSelector: "type=Warning"})
+	}()
+	go func() {
+		defer wg.Done()
+		helmCard, hasHelm = fetchHelmHealthSummary(ctx, c)
 	}()
 
-	if c.Dynamic != nil && c.Mapper != nil {
-		if m, err := c.Mapper.RESTMapping(schema.GroupKind{Group: "cert-manager.io", Kind: "Certificate"}); err == nil {
-			wg.Add(1)
-			go func(gvr schema.GroupVersionResource) {
-				defer wg.Done()
-				certs, _ = c.Dynamic.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
-			}(m.Resource)
-		}
-		if m, err := c.Mapper.RESTMapping(schema.GroupKind{Group: "argoproj.io", Kind: "Application"}); err == nil {
-			wg.Add(1)
-			go func(gvr schema.GroupVersionResource) {
-				defer wg.Done()
-				apps, _ = c.Dynamic.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
-			}(m.Resource)
-		}
+	if gvr, ok := s.lookupOptionalCRD(c, schema.GroupKind{Group: "cert-manager.io", Kind: "Certificate"}, now); ok {
+		wg.Add(1)
+		go func(gvr schema.GroupVersionResource) {
+			defer wg.Done()
+			certs, _ = c.Dynamic.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
+		}(gvr)
+	}
+	if gvr, ok := s.lookupOptionalCRD(c, schema.GroupKind{Group: "argoproj.io", Kind: "Application"}, now); ok {
+		wg.Add(1)
+		go func(gvr schema.GroupVersionResource) {
+			defer wg.Done()
+			apps, _ = c.Dynamic.Resource(gvr).Namespace("").List(ctx, metav1.ListOptions{})
+		}(gvr)
 	}
 	wg.Wait()
 
@@ -194,7 +298,7 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	if apps != nil {
 		addCard(summarizeArgoHealth(apps))
 	}
-	if helmCard, ok := summarizeHelmHealth(secrets); ok && helmCard.Total > 0 {
+	if hasHelm && helmCard.Total > 0 {
 		cards = append(cards, helmCard)
 	}
 
@@ -205,6 +309,65 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 		Events: recent,
 		Hours:  hours,
 	}
+}
+
+func fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) {
+	// Fetch metadata only to avoid downloading full gzipped Helm chart payloads on every refresh.
+	if raw, err := c.Typed.CoreV1().RESTClient().Get().
+		AbsPath("/api/v1/secrets").
+		Param("labelSelector", "owner=helm").
+		SetHeader("Accept", acceptPartialMetaList).
+		DoRaw(ctx); err == nil {
+		var metaList metav1.PartialObjectMetadataList
+		if json.Unmarshal(raw, &metaList) == nil {
+			if card, ok := summarizeHelmHealthMeta(&metaList); ok {
+				return card, card.Total > 0
+			}
+		}
+	}
+	secrets, err := c.Typed.CoreV1().Secrets("").List(ctx, metav1.ListOptions{LabelSelector: "owner=helm"})
+	if err != nil {
+		return HealthCard{}, false
+	}
+	return summarizeHelmHealth(secrets)
+}
+
+func summarizeHelmHealthMeta(list *metav1.PartialObjectMetadataList) (HealthCard, bool) {
+	if list == nil {
+		return HealthCard{}, false
+	}
+	if len(list.Items) == 0 {
+		return HealthCard{}, true
+	}
+	type revInfo struct {
+		version int
+		status  string
+	}
+	latest := make(map[string]revInfo)
+	for i := range list.Items {
+		m := &list.Items[i]
+		name := m.Labels["name"]
+		verStr := m.Labels["version"]
+		status := m.Labels["status"]
+		if name == "" || verStr == "" || status == "" {
+			return HealthCard{}, false
+		}
+		ver, err := strconv.Atoi(verStr)
+		if err != nil {
+			return HealthCard{}, false
+		}
+		key := m.Namespace + "/" + name
+		if prev, exists := latest[key]; !exists || ver > prev.version {
+			latest[key] = revInfo{version: ver, status: status}
+		}
+	}
+	healthy := 0
+	for _, r := range latest {
+		if strings.EqualFold(r.status, "deployed") {
+			healthy++
+		}
+	}
+	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(latest)), true
 }
 
 func makeHealthCard(id, subtitle, title, targetKind, verb, singular, plural string, healthy, total int) HealthCard {

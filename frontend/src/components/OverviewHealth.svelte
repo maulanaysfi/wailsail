@@ -8,6 +8,8 @@
   let hours = $state(7);
   let data = $state<ClusterHealthResult | null>(null);
   let loading = $state(true);
+  let expandedMsgs = $state<Record<string, boolean>>({});
+  let truncatedMsgs = $state<Record<string, boolean>>({});
   let loadSeq = 0;
   let lastErr = "";
 
@@ -51,7 +53,7 @@
     }
     const isInitial = untrack(() => !data);
     void fetchHealth(isInitial);
-    const timer = setInterval(() => void fetchHealth(false), 5000);
+    const timer = setInterval(() => void fetchHealth(false), 10000);
     return () => {
       loadSeq++;
       clearInterval(timer);
@@ -63,8 +65,39 @@
     return Math.max(0, Math.min(100, Math.round((healthy / total) * 100)));
   }
 
+  function eventKey(ev: OverviewEvent): string {
+    return `${ev.kind}:${ev.namespace}:${ev.name}:${ev.reason}:${ev.lastSeen}`;
+  }
+
   function eventTargetJump(ev: OverviewEvent) {
-    app.jumpToResource({ kind: ev.kind, name: ev.name }, ev.namespace);
+    void app.jumpToResourceIfExists({ kind: ev.kind, name: ev.name }, ev.namespace);
+  }
+
+  function toggleMsg(key: string) {
+    expandedMsgs = { ...expandedMsgs, [key]: !expandedMsgs[key] };
+  }
+
+  function detectClamp(el: HTMLElement, key: string) {
+    let curKey = key;
+    const measure = () => {
+      if (expandedMsgs[curKey]) return;
+      const isOver = el.scrollHeight > el.clientHeight + 1;
+      if (!!truncatedMsgs[curKey] !== isOver) {
+        truncatedMsgs = { ...truncatedMsgs, [curKey]: isOver };
+      }
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    requestAnimationFrame(measure);
+    return {
+      update(nextKey: string) {
+        curKey = nextKey;
+        requestAnimationFrame(measure);
+      },
+      destroy() {
+        ro?.disconnect();
+      },
+    };
   }
 </script>
 
@@ -77,6 +110,8 @@
     {:else}
       <div class="health-grid">
         {#each data.cards ?? [] as card (card.id)}
+          {@const okPct = cardPct(card.healthy, card.total)}
+          {@const badPct = Math.max(0, 100 - okPct)}
           <button
             type="button"
             class="health-card"
@@ -95,10 +130,15 @@
               </svg>
             </div>
             <div class="hbar-track">
-              <div
-                class={`hbar-fill tone-bg-${card.tone}`}
-                style={`width:${cardPct(card.healthy, card.total)}%`}
-              ></div>
+              {#if okPct > 0}
+                <div class="hbar-fill tone-bg-ok" style={`width:${okPct}%`}></div>
+              {/if}
+              {#if badPct > 0}
+                <div
+                  class={`hbar-fill ${card.healthy === 0 ? "tone-bg-bad" : "tone-bg-warn"}`}
+                  style={`width:${badPct}%`}
+                ></div>
+              {/if}
             </div>
             <div class="card-metric">
               <span class="metric-num">{card.healthy} / {card.total}</span>
@@ -141,7 +181,10 @@
               </tr>
             </thead>
             <tbody>
-              {#each data.events as ev, i (`${ev.kind}:${ev.namespace}:${ev.name}:${ev.reason}:${i}`)}
+              {#each data.events as ev, i (`${ev.kind}:${ev.namespace}:${ev.name}:${ev.reason}:${ev.lastSeen}:${i}`)}
+                {@const eKey = `${eventKey(ev)}:${i}`}
+                {@const isExpanded = !!expandedMsgs[eKey]}
+                {@const canToggle = !!truncatedMsgs[eKey] || isExpanded}
                 <tr>
                   <td class={`col-reason tone-${ev.tone}`}>{ev.reason}</td>
                   <td class="col-obj">
@@ -155,7 +198,26 @@
                     </button>
                     {#if ev.namespace}<span class="muted ns-tag">{ev.namespace}</span>{/if}
                   </td>
-                  <td class="col-msg">{ev.message}</td>
+                  <td class="col-msg">
+                    <div class="msg-wrap">
+                      <span
+                        class="msg-text"
+                        class:clamped={!isExpanded}
+                        use:detectClamp={eKey}
+                      >{ev.message}</span>
+                      {#if canToggle}
+                        <button
+                          type="button"
+                          class="msg-toggle"
+                          class:active={isExpanded}
+                          aria-expanded={isExpanded}
+                          aria-label={isExpanded ? "Collapse message" : "Expand message"}
+                          title={isExpanded ? "Collapse message" : "Expand message"}
+                          onclick={() => toggleMsg(eKey)}
+                        >…</button>
+                      {/if}
+                    </div>
+                  </td>
                   <td class="col-count mono">{ev.count}</td>
                   <td class="col-age mono muted">{ev.lastSeen ? age(ev.lastSeen, app.now) : "—"}</td>
                 </tr>
@@ -243,6 +305,7 @@
     color: var(--text-strong);
   }
   .hbar-track {
+    display: flex;
     height: 8px;
     background: var(--track);
     border-radius: 999px;
@@ -250,7 +313,7 @@
   }
   .hbar-fill {
     height: 100%;
-    border-radius: 999px;
+    min-width: 0;
   }
   .card-metric {
     display: flex;
@@ -378,8 +441,49 @@
   .col-msg {
     color: var(--text);
     word-break: break-word;
+  }
+  .msg-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .msg-text {
+    flex: 1;
+    min-width: 0;
     user-select: text;
     -webkit-user-select: text;
+  }
+  .msg-text.clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .msg-toggle {
+    flex-shrink: 0;
+    min-height: 0;
+    height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .msg-toggle:hover,
+  .msg-toggle.active {
+    color: var(--text-strong);
+    border-color: var(--muted);
+    background: var(--hover);
+  }
+  .msg-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .col-count,
   .col-age {
