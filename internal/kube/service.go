@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -39,10 +40,13 @@ const metaRequestTimeout = 8 * time.Second
 
 // Service is the Wails-bound API for contexts, discovery and resources.
 type Service struct {
-	mgr     *Manager
-	streams *stream.Registry
-	emit    stream.Emitter
-	baseCtx context.Context
+	mgr         *Manager
+	streams     *stream.Registry
+	emit        stream.Emitter
+	baseCtx     context.Context
+	overviewMu  sync.Mutex
+	crdCache    map[*Clients]map[schema.GroupKind]crdCacheEntry
+	healthCache map[*Clients]healthSnapshot
 }
 
 // NewService builds a KubeService.
@@ -308,6 +312,25 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 		Metrics:          metrics,
 		MetricsAvailable: metricsAvailable,
 	}, nil
+}
+
+// CheckObject verifies that a resource still exists on the API server before
+// navigating to it, returning a clear error if it has been deleted or cannot be read.
+func (s *Service) CheckObject(contextName string, ref ResourceRef, namespace, name string) error {
+	c, err := s.mgr.For(contextName)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	_, err = s.resourceClient(c, ref, namespace).Get(ctx, name, metav1.GetOptions{})
+	if err == nil {
+		return nil
+	}
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("Related object %s/%s is deleted (%s)", ref.Kind, name, err.Error())
+	}
+	return fmt.Errorf("Unable to open %s/%s (%s)", ref.Kind, name, err.Error())
 }
 
 type podMetricsPayload struct {

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Windows Process Name (`build/windows/info.json`)**: Set `FileDescription` to `"wailsail"` so Windows Task Manager displays the app name instead of the description.
+- **Overview / Health Recent Events Object Navigation (`store.svelte.ts`, `OverviewHealth.svelte`, `internal/kube/service.go`)**: Cleared `overviewPage` when navigating from `Recent events`, made only the object name button single-clickable (leaving the rest of each row unclickable), and verified object existence with `Kube.CheckObject` so deleted or rolled-out targets show an error toast with the reason instead of opening an empty drawer.
+
+### Changed
+- **Overview / Health Query Optimization (`internal/kube/overview.go`, `OverviewHealth.svelte`)**: Filtered cluster `Events` server-side with `type=Warning`, switched Helm health listing to metadata-only `PartialObjectMetadataList` (falling back to full Secret decode when labels are absent), cached optional CRD `RESTMapping` lookups (5m TTL), cached the 24h `ClusterHealth` snapshot for 10s so `1h`/`7h`/`24h` switches run instantaneously, and raised the background poll interval from 5s to 10s.
+- **Overview / Health Full-Width Bars & Message Truncation (`OverviewHealth.svelte`)**: Rendered health bars at 100% width with green healthy + yellow unhealthy segments (or full red when 0 healthy), and clamped `Recent events` messages to 2 lines with a toggleable `…` expand/collapse button shown only when truncated.
+- **Cluster / Events Colors & Message Toggle (`ResourceTable.svelte`, `format.ts`)**: Colored `Type` (`Warning` yellow, `Normal` muted) and `Reason` (matching `Type`, red for critical failure reasons like `Failed*`, `BackOff`, `OOMKilled`, `Evicted`, and `Unhealthy`), and added a right-aligned toggleable `…` button on truncated `Message` cells for inline row expansion.
+
 ## [0.4.0-beta] - 2026-12-02
 
 ### Added

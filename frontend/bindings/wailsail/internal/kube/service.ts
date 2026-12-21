@@ -32,6 +32,14 @@ export function Apply(contextName: string, manifest: string, defaultNamespace: s
 }
 
 /**
+ * CheckObject verifies that a resource still exists on the API server before
+ * navigating to it, returning a clear error if it has been deleted or cannot be read.
+ */
+export function CheckObject(contextName: string, ref: $models.ResourceRef, $namespace: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(3320340661, contextName, ref, $namespace, name);
+}
+
+/**
  * ClusterHealth aggregates health counts across core resources, optional CRDs/Helm,
  * and warning events / pod restarts within the trailing hours window.
  */

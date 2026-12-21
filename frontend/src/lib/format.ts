@@ -61,6 +61,30 @@ export function toneFor(value: string): string {
   return statusTone[key] ?? "";
 }
 
+const CRITICAL_EVENT_REASON_RE =
+  /^(failed|backoff|crashloop|oomkilled|evicted|errimage|imagepullbackoff|unhealthy|deadlineexceeded|networknotready|nodenotready)/i;
+
+/** Colour hint for Kubernetes Event `Type` column cells. */
+export function eventTypeTone(typeValue: string): "" | "warn" | "muted" {
+  const t = typeValue.trim().toLowerCase();
+  if (t === "warning") return "warn";
+  if (t === "normal") return "muted";
+  return "";
+}
+
+/** Colour hint for Kubernetes Event `Reason` column cells. */
+export function eventReasonTone(reasonValue: string, typeValue = ""): "" | "bad" | "warn" | "muted" {
+  const r = reasonValue.trim();
+  const t = typeValue.trim().toLowerCase();
+  if (t === "warning") {
+    return CRITICAL_EVENT_REASON_RE.test(r) ? "bad" : "warn";
+  }
+  if (t === "normal") {
+    return "muted";
+  }
+  return CRITICAL_EVENT_REASON_RE.test(r) ? "bad" : "";
+}
+
 /** Parse a Kubernetes CPU quantity string into millicores (1 core = 1000m). */
 export function parseCPUMilli(raw?: string | number | null): number {
   if (raw === undefined || raw === null || raw === "") return 0;

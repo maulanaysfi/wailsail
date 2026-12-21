@@ -87,6 +87,7 @@ flowchart LR
   - `WatchFiltered(contextName string, ref ResourceRef, namespace, labelSelector, fieldSelector, streamID string) (string, error)` — selector-filtered table watch variant used by `DetailDrawer` controlled `Pods` views
   - `StopWatch(streamID string)`
   - `GetDetail(contextName string, ref ResourceRef, namespace, name string) (ObjectDetail, error)` — returns structured object, YAML without `managedFields`, neated YAML (`ObjectToNeatYAML`), related Kubernetes events, live container CPU/memory usage (`ContainerMetrics` via `metrics.k8s.io/v1beta1`), and whether metrics are available (`metricsAvailable`)
+  - `CheckObject(contextName string, ref ResourceRef, namespace, name string) error` — verifies a target object still exists before navigation, returning a descriptive error when deleted or unreadable
   - `PodMetrics(contextName, namespace string) (PodMetricsResult, error)` — returns live container CPU/memory usage for pods in a namespace (or all namespaces) and whether `metrics.k8s.io/v1beta1` responded
   - `Apply(contextName, manifest, defaultNamespace string) ([]ApplyResult, error)` — multi-document YAML/JSON + `List` expansion via Server-Side Apply (`fieldManager: "wailsail"`)
   - `Update(contextName string, ref ResourceRef, namespace, name, manifest, baseManifest string) (ApplyResult, error)` — single-object full replacement (`PUT`, matching `kubectl edit` so deletions of foreign-managed fields such as `finalizers` or labels take effect) for `DetailDrawer` YAML edits, rejecting immutable identity changes (`kind`, `apiVersion` group, `metadata.name`, `metadata.namespace`) and rebasing non-conflicting user edits onto the latest server `resourceVersion` on `409 Conflict`
@@ -98,7 +99,7 @@ flowchart LR
   - `RollbackHelmRelease(contextName, namespace, name string, revision int) error` — reconciles target revision manifest via Server-Side Apply and records revision `v<N+1>`
   - `UpgradeHelmRelease(contextName, namespace, name, valuesYAML string) error` — re-renders embedded chart templates against edited values, reconciles resources via Server-Side Apply, and records revision `v<N+1>`
   - `UninstallHelmRelease(contextName, namespace, name string) error` — deletes managed manifest resources and release history Secrets
-  - `ClusterHealth(contextName string, hours int) (ClusterHealthResult, error)` — aggregates cluster-wide resource health counts (plus optional `cert-manager.io/Certificate`, `argoproj.io/Application`, and `helm.sh/Release` cards) and warning events / container restarts within the trailing `hours` window
+  - `ClusterHealth(contextName string, hours int) (ClusterHealthResult, error)` — aggregates cluster-wide resource health counts (plus optional `cert-manager.io/Certificate`, `argoproj.io/Application`, and metadata-only `helm.sh/Release` cards) and `type=Warning` events / container restarts within the trailing `hours` window, with a 10s 24h snapshot cache and 5m optional CRD mapping cache
   - `ClusterResources(contextName string) (ClusterResourcesResult, error)` — computes cluster-wide CPU/memory usage and allocation, highest/average/lowest node usage (average inclusive of all nodes), and per-namespace workload usage percentages scaled to cluster allocatable capacity
 
 ### `internal/logs`
