@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.1-beta] - 2026-12-21
+
 ### Fixed
 - **Windows Process Name (`build/windows/info.json`)**: Set `FileDescription` to `"wailsail"` so Windows Task Manager displays the app name instead of the description.
 - **Overview / Health Recent Events Object Navigation (`store.svelte.ts`, `OverviewHealth.svelte`, `internal/kube/service.go`)**: Cleared `overviewPage` when navigating from `Recent events`, made only the object name button single-clickable (leaving the rest of each row unclickable), and verified object existence with `Kube.CheckObject` so deleted or rolled-out targets show an error toast with the reason instead of opening an empty drawer.
