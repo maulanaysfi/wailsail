@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.2-beta] - 2026-12-23
+
 ### Added
 - **Pod DetailDrawer Node Link & Matching Services (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Made Pod `Node` names single-clickable (underlined on hover) to open the related `Node`, and added a `Service` section between `Conditions` and `Events` listing same-namespace Services whose selector matches the Pod's labels (double-click to open).
 - **HTTPRoute & Ingress DetailDrawer Specs & Resolved Pods (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `internal/kube/service.go`)**: Rendered `HTTPRoute` and `Ingress` `spec` and `status` with YAML-like indentation (no `-` list markers, line spacing aligned with `Metadata`, per-item `Show more` / `Show less` toggles), plus `Resolved Service` and `Resolved Pods` sections on `HTTPRoute` with double-click navigation.
