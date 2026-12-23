@@ -47,8 +47,6 @@ const sections: { name: string; kinds: string[] }[] = [
       "gateway.networking.k8s.io/GatewayClass",
       "gateway.networking.k8s.io/Gateway",
       "gateway.networking.k8s.io/HTTPRoute",
-      "cilium.io/CiliumNetworkPolicy",
-      "cilium.io/CiliumClusterwideNetworkPolicy",
     ],
   },
   {

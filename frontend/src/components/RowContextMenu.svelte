@@ -67,6 +67,22 @@
         run: () => void app.restartResource(sel),
       });
     }
+    if (kk === "/Node") {
+      const cordoned = r.cells.some((c) => /schedulingdisabled/i.test(c));
+      items.push({
+        id: "cordon",
+        label: cordoned ? "Uncordon" : "Cordon",
+        icon: "restart",
+        run: () => void app.cordonNode(r.name, !cordoned),
+      });
+      items.push({
+        id: "drain",
+        label: "Drain",
+        icon: "delete",
+        danger: true,
+        run: () => (app.drainNodeName = r.name),
+      });
+    }
     if (isPod) {
       items.push({
         id: "logs",

@@ -13,6 +13,7 @@
   import BottomDock from "./components/BottomDock.svelte";
   import PortForwardModal from "./components/PortForwardModal.svelte";
   import ApplyModal from "./components/ApplyModal.svelte";
+  import DrainNodeModal from "./components/DrainNodeModal.svelte";
   import MorphLoader from "./components/MorphLoader.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
 
@@ -175,6 +176,10 @@
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if app.drainNodeName}
+    <DrainNodeModal nodeName={app.drainNodeName} onClose={() => (app.drainNodeName = "")} />
   {/if}
 
   {#if app.confirmRequest}

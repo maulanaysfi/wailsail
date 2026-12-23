@@ -63,6 +63,13 @@ export function Contexts(): $CancellablePromise<$models.ContextInfo[] | null> {
 }
 
 /**
+ * CordonNode marks a node unschedulable (cordon) or schedulable (uncordon).
+ */
+export function CordonNode(contextName: string, name: string, unschedulable: boolean): $CancellablePromise<void> {
+    return $Call.ByID(580919951, contextName, name, unschedulable);
+}
+
+/**
  * DefaultNamespace returns the namespace configured for a context.
  */
 export function DefaultNamespace(contextName: string): $CancellablePromise<string> {
@@ -74,6 +81,13 @@ export function DefaultNamespace(contextName: string): $CancellablePromise<strin
  */
 export function Delete(contextName: string, ref: $models.ResourceRef, $namespace: string, name: string): $CancellablePromise<void> {
     return $Call.ByID(1103758705, contextName, ref, $namespace, name);
+}
+
+/**
+ * DrainNode cordons a node and evicts (or deletes) eligible pods according to opts.
+ */
+export function DrainNode(contextName: string, name: string, opts: $models.DrainOptions): $CancellablePromise<$models.DrainResult> {
+    return $Call.ByID(986455224, contextName, name, opts);
 }
 
 /**
@@ -98,6 +112,13 @@ export function GetHelmRelease(contextName: string, $namespace: string, name: st
  */
 export function Namespaces(contextName: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(2631297746, contextName);
+}
+
+/**
+ * NodeMetrics returns live CPU/memory usage and allocatable capacity for all nodes.
+ */
+export function NodeMetrics(contextName: string): $CancellablePromise<$models.NodeMetricsResult> {
+    return $Call.ByID(1781750959, contextName);
 }
 
 /**

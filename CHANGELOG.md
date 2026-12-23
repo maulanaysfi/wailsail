@@ -8,15 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - **Pod DetailDrawer Node Link & Matching Services (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Made Pod `Node` names single-clickable (underlined on hover) to open the related `Node`, and added a `Service` section between `Conditions` and `Events` listing same-namespace Services whose selector matches the Pod's labels (double-click to open).
-- **HTTPRoute DetailDrawer Spec Tree & Resolved Services (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`)**: Rendered `HTTPRoute` `spec` and `status` with YAML-like indentation without `-` list markers and per-item `Show more` / `Show less` toggles (collapsed to item names by default), plus a `Resolved Service` section between `Specification & status` and `Events` with double-click navigation.
+- **HTTPRoute & Ingress DetailDrawer Specs & Resolved Pods (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `internal/kube/service.go`)**: Rendered `HTTPRoute` and `Ingress` `spec` and `status` with YAML-like indentation (no `-` list markers, line spacing aligned with `Metadata`, per-item `Show more` / `Show less` toggles), plus `Resolved Service` and `Resolved Pods` sections on `HTTPRoute` with double-click navigation.
+- **Node Cordon, Drain Modal & Usage Columns (`internal/kube/nodes.go`, `DrainNodeModal.svelte`, `RowContextMenu.svelte`, `DetailDrawer.svelte`, `ResourceTable.svelte`)**: Added `Cordon` / `Uncordon` and `Drain` (with a checklist modal for `Ignore DaemonSets`, `Delete emptyDir data`, `Force`, `Disable Eviction API`, and optional grace period) to Node context menu and `DetailDrawer`, and added `CPU Usage` and `Memory Usage` columns on the `Nodes` table.
+- **Helm Release Status & Sync (`internal/kube/helm.go`, `HelmReleaseOverview.svelte`, `DetailDrawer.svelte`)**: Added a `Status` section after `Release info` showing live `ready / desired`, `present / desired`, and missing resource counts, plus a `Sync` button (with confirmation prompt) that re-renders and reconciles using current values.
 - **Dynamic Loading Animations (`MorphLoader.svelte`, `DetailSkeleton.svelte`)**: Replaced text loading indicators with a shimmer skeleton in `DetailDrawer` (`Overview`, `YAML`, `Manifest`) and a centered morphing square across workspace views (`App.svelte`, `ResourceTable`, `OverviewHealth`, `OverviewResources`, `HelmReleaseOverview`, `BottomDock`), respecting `prefers-reduced-motion`.
 
 ### Changed
-- **Network Sidebar Group (`resources.ts`)**: Moved `GatewayClass`, `Gateway`, `HTTPRoute`, `CiliumNetworkPolicy`, and `CiliumClusterwideNetworkPolicy` into the `Network` section; unavailable CRDs remain hidden automatically when absent from cluster discovery.
+- **Network Sidebar Group (`resources.ts`)**: Moved `GatewayClass`, `Gateway`, and `HTTPRoute` into the `Network` section (unavailable CRDs remain hidden automatically when absent from cluster discovery); kept `CiliumNetworkPolicy` and `CiliumClusterwideNetworkPolicy` under their `cilium.io` CRD section.
 
 ### Fixed
 - **Graceful Shell Session Termination (`internal/exec/exec.go`)**: Sent EOF (`\x04`) and waited up to 300ms for the remote stream to exit before closing `stdin` and cancelling the context, preventing orphaned shell processes in containers.
 - **Context Switch Dock Prompt (`store.svelte.ts`)**: Prompted `"Switch context and close N open dock session(s)?"` before switching contexts when logs or shell tabs are open, closing all dock sessions if confirmed and aborting the switch if cancelled.
+- **Disconnected Resource Metrics Fallback (`format.ts`, `ResourceTable.svelte`, `DetailDrawer.svelte`, `specs.ts`)**: Displayed muted `N/A` (no bar) when disconnected from the cluster, and muted `Req` / `Lim` labels (`Req X / Lim Y`) when connected without `metrics-server`.
 
 ## [0.4.1-beta] - 2026-12-21
 

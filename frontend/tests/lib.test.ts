@@ -34,6 +34,7 @@ import {
   buildContainersList,
   buildControlledPodsPlan,
   buildHttpRouteSections,
+  buildIngressSections,
   buildSelectorEntries,
   buildSpecRows,
   extractHttpRouteResolvedServices,
@@ -104,11 +105,11 @@ test("buildResourceMeter computes request marks and color thresholds", () => {
 
   const noMetrics = buildResourceMeter("cpu", null, "100m", "500m", false);
   assert.equal(noMetrics.showBar, false);
-  assert.equal(noMetrics.plainText, "req 100m / lim 500m");
+  assert.equal(noMetrics.plainText, "Req 100m / Lim 500m");
 
   const noMetricsReqOnly = buildResourceMeter("memory", null, "128Mi", null, false);
   assert.equal(noMetricsReqOnly.showBar, false);
-  assert.equal(noMetricsReqOnly.plainText, "req 128Mi");
+  assert.equal(noMetricsReqOnly.plainText, "Req 128Mi");
 
   const noMetricsEmpty = buildResourceMeter("cpu", null, null, null, false);
   assert.equal(noMetricsEmpty.showBar, false);
@@ -733,6 +734,38 @@ test("groupResources moves Gateway API and Cilium network policies into Network 
   assert.ok(net);
   assert.deepEqual(
     net.items.map((r) => r.kind),
-    ["Service", "HTTPRoute", "CiliumNetworkPolicy"],
+    ["Service", "HTTPRoute"],
   );
+  const cilium = groups.find((g) => g.name === "cilium.io");
+  assert.ok(cilium && cilium.crd);
+  assert.deepEqual(
+    cilium.items.map((r) => r.kind),
+    ["CiliumNetworkPolicy"],
+  );
+});
+
+test("buildIngressSections and disconnected buildResourceMeter behave as expected", () => {
+  const ing = {
+    spec: {
+      ingressClassName: "nginx",
+      tls: [{ secretName: "app-tls", hosts: ["app.example.com"] }],
+      rules: [{ host: "app.example.com", http: { paths: [{ path: "/", pathType: "Prefix" }] } }],
+    },
+    status: { loadBalancer: { ingress: [{ ip: "1.2.3.4" }] } },
+  };
+  const secs = buildIngressSections(ing);
+  assert.deepEqual(
+    secs.map((s) => s.title),
+    ["Ingress class", "TLS", "Rules", "Status / Load balancer"],
+  );
+
+  const dis = buildResourceMeter("cpu", 250, "100m", "500m", true, true);
+  assert.equal(dis.showBar, false);
+  assert.equal(dis.plainText, "N/A");
+
+  const noMetrics = buildResourceMeter("cpu", null, "100m", "500m", false, false);
+  assert.equal(noMetrics.showBar, false);
+  assert.equal(noMetrics.hasReqLimFallback, true);
+  assert.equal(noMetrics.reqPart, "100m");
+  assert.equal(noMetrics.limPart, "500m");
 });

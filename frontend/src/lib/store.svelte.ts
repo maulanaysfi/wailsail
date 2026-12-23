@@ -4,6 +4,7 @@ import {
   Settings,
   errorMessage,
   type ContextInfo,
+  type DrainOptions,
   type ResourceRef,
   type ResourceType,
   type SettingsData,
@@ -107,6 +108,7 @@ class AppState {
   defaultKubeconfigPath = $state("");
   forwardTarget = $state<Selection | null>(null);
   scaleTarget = $state<{ sel: Selection; replicas: number } | null>(null);
+  drainNodeName = $state("");
   editOnOpen = $state(false);
   cancelYamlEdit: (() => void) | null = null;
   reconnectNonce = $state(0);
@@ -973,6 +975,40 @@ class AppState {
     try {
       await Kube.Restart(this.context, refOf(sel.type), sel.namespace, sel.name);
       this.toast(`Restart of ${sel.name} triggered`, "ok");
+      return true;
+    } catch (e) {
+      this.toast(errorMessage(e), "error");
+      return false;
+    }
+  }
+
+  async cordonNode(name: string, unschedulable: boolean): Promise<boolean> {
+    const verb = unschedulable ? "Cordon" : "Uncordon";
+    const msg = unschedulable
+      ? `Mark node ${name} as unschedulable? New pods will not be scheduled onto it.`
+      : `Mark node ${name} as schedulable again?`;
+    if (!(await this.confirm(`${verb} node ${name}?`, msg))) {
+      return false;
+    }
+    try {
+      await Kube.CordonNode(this.context, name, unschedulable);
+      this.toast(`Node ${name} ${unschedulable ? "cordoned" : "uncordoned"}`, "ok");
+      return true;
+    } catch (e) {
+      this.toast(errorMessage(e), "error");
+      return false;
+    }
+  }
+
+  async drainNode(name: string, opts: DrainOptions): Promise<boolean> {
+    try {
+      const res = await Kube.DrainNode(this.context, name, opts);
+      const summary = `Drained ${name}: ${res.evicted} evicted, ${res.skipped} skipped`;
+      if ((res.errors?.length ?? 0) > 0) {
+        this.toast(`${summary} (${res.errors!.length} failed: ${res.errors![0]})`, "warn");
+      } else {
+        this.toast(summary, "ok");
+      }
       return true;
     } catch (e) {
       this.toast(errorMessage(e), "error");

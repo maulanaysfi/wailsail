@@ -6,6 +6,7 @@
     type ContainerMetrics,
     type EventInfo,
     type HelmReleaseDetail,
+    type Row,
     type ServiceSummary,
   } from "../lib/api";
   import { app, cssZoom, refOf, type Selection } from "../lib/store.svelte";
@@ -20,6 +21,7 @@
     buildContainersList,
     buildControlledPodsPlan,
     buildHttpRouteSections,
+    buildIngressSections,
     buildSpecRows,
     extractHttpRouteResolvedServices,
   } from "../lib/specs";
@@ -52,8 +54,10 @@
   let helmDetail = $state<HelmReleaseDetail | null>(null);
   let helmUserOnly = $state(false);
   let rollingBackRev = $state<number | null>(null);
+  let syncingHelm = $state(false);
   let events = $state<EventInfo[]>([]);
   let services = $state<ServiceSummary[]>([]);
+  let resolvedPods = $state<Row[]>([]);
   let metrics = $state<Record<string, ContainerMetrics>>({});
   let metricsAvailable = $state(false);
   let yaml = $state("");
@@ -79,10 +83,26 @@
 
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
+  const isNode = $derived(kk === "/Node");
+  const isNodeCordoned = $derived(isNode && !!obj?.spec?.unschedulable);
   const isHttpRoute = $derived(kk === "gateway.networking.k8s.io/HTTPRoute");
+  const isIngress = $derived(kk === "networking.k8s.io/Ingress");
   const isHelmRelease = $derived(kk === "helm.sh/Release");
-  const httpRouteSections = $derived(isHttpRoute ? buildHttpRouteSections(obj) : []);
+  const httpRouteSections = $derived(
+    isHttpRoute ? buildHttpRouteSections(obj) : isIngress ? buildIngressSections(obj) : [],
+  );
   const httpRouteServices = $derived(isHttpRoute ? extractHttpRouteResolvedServices(obj, sel.namespace) : []);
+  const podResourceType = $derived(
+    app.resources.find((x) => kindKey(x) === "/Pod") ?? {
+      group: "",
+      version: "v1",
+      resource: "pods",
+      kind: "Pod",
+      namespaced: true,
+      shortNames: ["po"],
+      verbs: [],
+    },
+  );
   const canWorkloadLogs = $derived(workloadLogKinds.has(kk));
   const canJumpOwner = $derived(ownerJumpKinds.has(kk));
   const canForward = $derived(kk === "/Pod" || kk === "/Service");
@@ -138,6 +158,7 @@
       obj = (detail.object as Record<string, any>) ?? null;
       events = detail.events ?? [];
       services = detail.services ?? [];
+      resolvedPods = (detail.resolvedPods as Row[]) ?? [];
       metrics = (detail.metrics as Record<string, ContainerMetrics>) ?? {};
       metricsAvailable = !!detail.metricsAvailable;
       yaml = detail.yaml ?? "";
@@ -152,6 +173,7 @@
         helmDetail = null;
         events = [];
         services = [];
+        resolvedPods = [];
         metrics = {};
         metricsAvailable = false;
         yaml = "";
@@ -210,6 +232,7 @@
       }
       events = [];
       services = [];
+      resolvedPods = [];
       metrics = {};
       metricsAvailable = false;
       yaml = "";
@@ -318,6 +341,27 @@
     }
   }
 
+  async function syncHelm() {
+    if (!helmDetail) return;
+    if (
+      !(await app.confirm(
+        `Sync ${sel.name}?`,
+        `Re-render and reconcile release ${sel.name} in namespace ${sel.namespace} using its current values?`,
+      ))
+    )
+      return;
+    syncingHelm = true;
+    try {
+      await Kube.UpgradeHelmRelease(app.context, sel.namespace, sel.name, helmDetail.userValues ?? "");
+      app.toast(`Synced release ${sel.name}`, "ok");
+      await load();
+    } catch (e) {
+      app.toast(errorMessage(e), "error");
+    } finally {
+      syncingHelm = false;
+    }
+  }
+
   let replicas = $state<number | null>(null);
 
   function startScale() {
@@ -404,7 +448,9 @@
   });
 
   const selectorGroups = $derived.by(() => buildSelectorGroups(obj));
-  const containersList = $derived.by(() => buildContainersList(sel.type.kind, obj, metrics, metricsAvailable));
+  const containersList = $derived.by(() =>
+    buildContainersList(sel.type.kind, obj, metrics, metricsAvailable, app.clusterStatus === "disconnected"),
+  );
   const podsPlan = $derived.by(() => buildControlledPodsPlan(kk, obj, sel.namespace));
 </script>
 
@@ -465,7 +511,13 @@
     {:else}
       <div class="meter-caption">
         <span class="meter-label">{meter.label}</span>
-        <span class="meter-plain">{meter.plainText}</span>
+        {#if meter.hasReqLimFallback}
+          <span class="meter-plain">
+            {#if meter.reqPart}<span class="muted">Req</span> {meter.reqPart}{/if}{#if meter.reqPart && meter.limPart} <span class="muted">/</span> {/if}{#if meter.limPart}<span class="muted">Lim</span> {meter.limPart}{/if}
+          </span>
+        {:else}
+          <span class="meter-plain" class:muted={meter.plainText === "N/A"}>{meter.plainText}</span>
+        {/if}
       </div>
     {/if}
   </div>
@@ -556,6 +608,21 @@
     {#if canRestart}
       <button onclick={restart} title={`Restart (${sel.type.kind} ${sel.name})`}>Restart</button>
     {/if}
+    {#if isNode}
+      <button
+        onclick={() => void app.cordonNode(sel.name, !isNodeCordoned).then((ok) => { if (ok) void load(); })}
+        title={`${isNodeCordoned ? "Uncordon" : "Cordon"} node ${sel.name}`}
+      >
+        {isNodeCordoned ? "Uncordon" : "Cordon"}
+      </button>
+      <button
+        class="danger"
+        onclick={() => (app.drainNodeName = sel.name)}
+        title={`Drain node ${sel.name}`}
+      >
+        Drain
+      </button>
+    {/if}
     <span class="grow"></span>
     {#if editing}
       <button onclick={cancelEdit} disabled={saving} title="Cancel YAML edits">Cancel</button>
@@ -640,7 +707,9 @@
           {loading}
           releaseName={sel.name}
           {rollingBackRev}
+          syncing={syncingHelm}
           onRollback={rollbackHelm}
+          onSync={syncHelm}
           {copyBtn}
         />
       {:else if loading && !obj}
@@ -760,7 +829,7 @@
           </dl>
         </section>
 
-        {#if isHttpRoute && httpRouteSections.length > 0}
+        {#if (isHttpRoute || isIngress) && httpRouteSections.length > 0}
           <section class="section">
             <h4>Specification &amp; status</h4>
             <HttpRouteSpec sections={httpRouteSections} resetKey={selResetKey} />
@@ -934,6 +1003,7 @@
               </table>
             {/if}
           </section>
+
         {/if}
 
         {#if isHttpRoute}
@@ -961,6 +1031,41 @@
                       <td class="mono val-text">{svc.namespace || "—"}</td>
                       <td class="mono val-text">{svc.port}</td>
                       <td class="mono val-text">{svc.weight}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+          </section>
+
+          <section class="section">
+            <h4>Resolved Pods ({resolvedPods.length})</h4>
+            {#if resolvedPods.length === 0}
+              <p class="muted empty-inline">No resolved pods.</p>
+            {:else}
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Namespace</th>
+                    <th>Ready</th>
+                    <th>Status</th>
+                    <th>Restarts</th>
+                    <th class="col-age">Age</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each resolvedPods as p (p.key)}
+                    <tr
+                      class="svc-row"
+                      ondblclick={() => app.selectObject({ type: podResourceType, namespace: p.namespace, name: p.name })}
+                    >
+                      <td class="mono val-text svc-name">{p.name}</td>
+                      <td class="mono val-text">{p.namespace}</td>
+                      <td class="mono val-text">{p.cells[1] ?? "—"}</td>
+                      <td class={`val-text tone-${toneFor(p.cells[2] ?? "")}`}>{p.cells[2] ?? "—"}</td>
+                      <td class="mono val-text">{p.cells[3] ?? "0"}</td>
+                      <td class="col-age mono muted val-text">{p.created ? age(p.created, app.now) : "—"}</td>
                     </tr>
                   {/each}
                 </tbody>

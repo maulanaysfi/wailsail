@@ -45,23 +45,32 @@ type HelmRevisionInfo struct {
 	Description string `json:"description"`
 }
 
+// HelmResourceStatus summarizes live cluster state vs desired manifest resources.
+type HelmResourceStatus struct {
+	Desired int `json:"desired"`
+	Present int `json:"present"`
+	Ready   int `json:"ready"`
+	Missing int `json:"missing"`
+}
+
 // HelmReleaseDetail bundles full inspection data for a selected Helm release.
 type HelmReleaseDetail struct {
-	Name          string             `json:"name"`
-	Namespace     string             `json:"namespace"`
-	Revision      int                `json:"revision"`
-	Status        string             `json:"status"`
-	Description   string             `json:"description"`
-	FirstDeployed string             `json:"firstDeployed"`
-	LastDeployed  string             `json:"lastDeployed"`
-	Chart         string             `json:"chart"`
-	ChartVersion  string             `json:"chartVersion"`
-	AppVersion    string             `json:"appVersion"`
-	Notes         string             `json:"notes"`
-	UserValues    string             `json:"userValues"`
-	MergedValues  string             `json:"mergedValues"`
-	Manifest      string             `json:"manifest"`
-	History       []HelmRevisionInfo `json:"history"`
+	Name           string             `json:"name"`
+	Namespace      string             `json:"namespace"`
+	Revision       int                `json:"revision"`
+	Status         string             `json:"status"`
+	Description    string             `json:"description"`
+	FirstDeployed  string             `json:"firstDeployed"`
+	LastDeployed   string             `json:"lastDeployed"`
+	Chart          string             `json:"chart"`
+	ChartVersion   string             `json:"chartVersion"`
+	AppVersion     string             `json:"appVersion"`
+	Notes          string             `json:"notes"`
+	UserValues     string             `json:"userValues"`
+	MergedValues   string             `json:"mergedValues"`
+	Manifest       string             `json:"manifest"`
+	History        []HelmRevisionInfo `json:"history"`
+	ResourceStatus HelmResourceStatus `json:"resourceStatus"`
 }
 
 // Internal wire structures matching Helm v3/v4 in-cluster release JSON.
@@ -371,9 +380,81 @@ func (s *Service) GetHelmRelease(contextName, namespace, name string) (HelmRelea
 		Notes:         notes,
 		UserValues:    userValues,
 		MergedValues:  mergedValues,
-		Manifest:      strings.TrimSpace(latest.Manifest),
-		History:       history,
+		Manifest:       strings.TrimSpace(latest.Manifest),
+		History:        history,
+		ResourceStatus: s.computeHelmResourceStatus(c, namespace, latest.Manifest),
 	}, nil
+}
+
+func (s *Service) computeHelmResourceStatus(c *Clients, defaultNamespace, manifest string) HelmResourceStatus {
+	var st HelmResourceStatus
+	if strings.TrimSpace(manifest) == "" || c == nil || c.Dynamic == nil {
+		return st
+	}
+	objs, err := DecodeManifest(manifest)
+	if err != nil || len(objs) == 0 {
+		return st
+	}
+	st.Desired = len(objs)
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+
+	for _, obj := range objs {
+		ref, err := resolveObjectRef(c, obj, defaultNamespace)
+		if err != nil {
+			st.Missing++
+			continue
+		}
+		got, err := s.resourceClient(c, ref, obj.GetNamespace()).Get(ctx, obj.GetName(), metav1.GetOptions{})
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				st.Missing++
+			}
+			continue
+		}
+		st.Present++
+		if isUnstructuredReady(got) {
+			st.Ready++
+		}
+	}
+	return st
+}
+
+func isUnstructuredReady(obj *unstructured.Unstructured) bool {
+	if obj == nil {
+		return false
+	}
+	switch obj.GetKind() {
+	case "Deployment":
+		rep, found, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+		if !found {
+			rep = 1
+		}
+		ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "readyReplicas")
+		return ready >= rep
+	case "StatefulSet":
+		rep, found, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+		if !found {
+			rep = 1
+		}
+		ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "readyReplicas")
+		return ready >= rep
+	case "DaemonSet":
+		desired, _, _ := unstructured.NestedInt64(obj.Object, "status", "desiredNumberScheduled")
+		ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "numberReady")
+		return desired == 0 || ready >= desired
+	case "Job":
+		conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+		for _, raw := range conds {
+			m, ok := raw.(map[string]any)
+			if ok && m["type"] == "Complete" && m["status"] == "True" {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 // RollbackHelmRelease rolls a Helm release back to a previous revision by

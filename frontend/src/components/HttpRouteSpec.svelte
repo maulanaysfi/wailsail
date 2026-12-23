@@ -65,8 +65,9 @@
   .hr-sec {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
     margin-bottom: var(--space-2);
+    font-size: 12.5px;
   }
   .hr-sec:last-child {
     margin-bottom: 0;
@@ -79,13 +80,13 @@
   .hr-entries {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
     padding-left: var(--space-3);
   }
   .hr-entry {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-2);
   }
   .hr-head {
     display: flex;
@@ -116,17 +117,21 @@
   .hr-indent {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-2);
     padding-left: var(--space-3);
     border-left: 1px solid var(--border-soft);
     margin-left: 2px;
   }
+  .hr-node {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
   .hr-leaf {
     display: flex;
     align-items: baseline;
-    gap: var(--space-1);
-    font-size: 12px;
-    line-height: 1.5;
+    gap: var(--space-2);
+    font-size: 12.5px;
     min-width: 0;
     word-break: break-word;
   }

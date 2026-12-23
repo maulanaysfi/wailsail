@@ -10,14 +10,18 @@
     loading,
     releaseName,
     rollingBackRev,
+    syncing,
     onRollback,
+    onSync,
     copyBtn,
   }: {
     detail: HelmReleaseDetail | null;
     loading: boolean;
     releaseName: string;
     rollingBackRev: number | null;
+    syncing: boolean;
     onRollback: (rev: number) => void;
+    onSync: () => void;
     copyBtn: Snippet<[string, string, string]>;
   } = $props();
 
@@ -82,6 +86,36 @@
         <dd class="val-text">{detail.description}</dd>
       {/if}
     </dl>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h4>Status</h4>
+      <button
+        class="mini"
+        disabled={syncing}
+        onclick={onSync}
+        title={`Sync release ${releaseName} using current values`}
+      >
+        {syncing ? "Syncing…" : "Sync"}
+      </button>
+    </div>
+    {#if detail.resourceStatus && detail.resourceStatus.desired > 0}
+      {@const rs = detail.resourceStatus}
+      <dl class="kv-grid">
+        <dt>Resources</dt>
+        <dd class="mono val-text">
+          <span class={rs.ready >= rs.desired ? "tone-ok" : "tone-warn"}>{rs.ready} / {rs.desired}</span>
+          <span class="muted"> ready</span>
+          <span class="muted"> · {rs.present} / {rs.desired} present</span>
+          {#if rs.missing > 0}
+            <span class="tone-bad"> · {rs.missing} missing</span>
+          {/if}
+        </dd>
+      </dl>
+    {:else}
+      <p class="muted empty-inline">No manifest resources.</p>
+    {/if}
   </section>
 
   <section class="section">

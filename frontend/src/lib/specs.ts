@@ -111,6 +111,71 @@ function formatAffinity(aff: unknown): string[] {
   return out;
 }
 
+/** Build YAML-like indented sections for Ingress `spec` and `status` matching HTTPRoute style. */
+export function buildIngressSections(obj: Record<string, any> | null): HttpRouteSection[] {
+  if (!obj) return [];
+  const spec = isPlainObject(obj.spec) ? obj.spec : {};
+  const status = isPlainObject(obj.status) ? obj.status : {};
+  const sections: HttpRouteSection[] = [];
+
+  if (spec.ingressClassName) {
+    sections.push({
+      id: "ingressClass",
+      title: "Ingress class",
+      entries: [{ id: "ic-0", name: String(spec.ingressClassName), fields: [] }],
+    });
+  }
+  if (Array.isArray(spec.tls) && spec.tls.length > 0) {
+    sections.push({
+      id: "tls",
+      title: "TLS",
+      entries: spec.tls.filter(isPlainObject).map((t, i) => ({
+        id: `tls-${i}`,
+        name: String(t.secretName ?? (Array.isArray(t.hosts) ? t.hosts[0] : undefined) ?? `tls-${i + 1}`),
+        fields: buildGenericRouteFields(t),
+      })),
+    });
+  }
+  if (Array.isArray(spec.rules) && spec.rules.length > 0) {
+    sections.push({
+      id: "rules",
+      title: "Rules",
+      entries: spec.rules.filter(isPlainObject).map((rule, i) => ({
+        id: `rule-${i}`,
+        name: String(rule.host ?? "*"),
+        fields: buildGenericRouteFields(rule),
+      })),
+    });
+  }
+  if (isPlainObject(spec.defaultBackend)) {
+    const svc = isPlainObject(spec.defaultBackend.service) ? spec.defaultBackend.service : null;
+    sections.push({
+      id: "defaultBackend",
+      title: "Default backend",
+      entries: [
+        {
+          id: "db-0",
+          name: String(svc?.name ?? "default"),
+          fields: buildGenericRouteFields(spec.defaultBackend),
+        },
+      ],
+    });
+  }
+  const lb = isPlainObject(status.loadBalancer) ? status.loadBalancer : {};
+  if (Array.isArray(lb.ingress) && lb.ingress.length > 0) {
+    sections.push({
+      id: "loadBalancer",
+      title: "Status / Load balancer",
+      entries: lb.ingress.filter(isPlainObject).map((ing, i) => ({
+        id: `lb-${i}`,
+        name: String(ing.ip ?? ing.hostname ?? `ingress-${i + 1}`),
+        fields: buildGenericRouteFields(ing),
+      })),
+    });
+  }
+  return sections;
+}
+
 function formatTopologySpread(constraints: unknown): string[] {
   if (!Array.isArray(constraints)) return [];
   return constraints
@@ -392,6 +457,7 @@ export function buildContainersList(
   obj: Record<string, any> | null,
   metrics: Record<string, ContainerMetrics>,
   metricsAvailable = true,
+  disconnected = false,
 ): ContainerSummary[] {
   const spec = (obj?.spec ?? {}) as Record<string, any>;
   const status = (obj?.status ?? {}) as Record<string, any>;
@@ -425,8 +491,8 @@ export function buildContainersList(
     const req = c.resources?.requests ?? {};
     const lim = c.resources?.limits ?? {};
     const usage = metrics[c.name];
-    const cpu = buildResourceMeter("cpu", usage ? usage.cpuMilli : null, req.cpu, lim.cpu, metricsAvailable);
-    const memory = buildResourceMeter("memory", usage ? usage.memoryBytes : null, req.memory, lim.memory, metricsAvailable);
+    const cpu = buildResourceMeter("cpu", usage ? usage.cpuMilli : null, req.cpu, lim.cpu, metricsAvailable, disconnected);
+    const memory = buildResourceMeter("memory", usage ? usage.memoryBytes : null, req.memory, lim.memory, metricsAvailable, disconnected);
 
     return {
       name: c.name,
@@ -585,6 +651,7 @@ export function buildHttpRouteSections(obj: Record<string, any> | null): HttpRou
 
   return sections;
 }
+
 
 /** Extract resolved Service backendRefs from an HTTPRoute manifest. */
 export function extractHttpRouteResolvedServices(
