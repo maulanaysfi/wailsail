@@ -105,7 +105,7 @@ if [[ "$MODE" == "checksums-only" ]]; then
 fi
 
 # Avoid overflowing small RAM-backed /tmp tmpfs during parallel Go -race linking.
-if [[ -z "${TMPDIR:-}" ]]; then
+if [[ -z "${TMPDIR:-}" && -z "${TEMP:-}" && -z "${TMP:-}" && "${CI:-}" != "true" ]]; then
   mkdir -p "$ROOT/.tmp"
   export TMPDIR="$ROOT/.tmp"
   trap 'rm -rf "$ROOT/.tmp"' EXIT
