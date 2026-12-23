@@ -77,6 +77,15 @@ func TestHealthSummaries(t *testing.T) {
 	if !ok || helmCard.Healthy != 1 || helmCard.Total != 2 || helmCard.Tone != "warn" {
 		t.Fatalf("unexpected helm metadata card (ok=%v): %+v", ok, helmCard)
 	}
+	// Desynced deployed release counts as unhealthy.
+	latest, ok := latestHelmMeta(helmMeta)
+	if !ok {
+		t.Fatalf("expected latestHelmMeta ok=true")
+	}
+	desyncCard := summarizeHelmLatestMeta(latest, map[string]string{"app/web": "Desynced"})
+	if desyncCard.Healthy != 0 || desyncCard.Total != 2 || desyncCard.Tone != "bad" {
+		t.Fatalf("expected Desynced release unhealthy, got %+v", desyncCard)
+	}
 	// Missing labels should signal fallback to full Secret decode.
 	incompleteMeta := &metav1.PartialObjectMetadataList{Items: []metav1.PartialObjectMetadata{
 		{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "sh.helm.release.v1.web.v1", Labels: map[string]string{"owner": "helm"}}},

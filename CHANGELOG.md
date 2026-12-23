@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Helm Release Health Drift (`internal/kube/overview.go`)**: Treated `Desynced` deployed Helm releases as unhealthy on `Overview / Health` by checking latest-release manifests (cached by `ResourceVersion` and pruned automatically) against live cluster state with bounded concurrency.
+
 ## [0.4.2-beta] - 2026-12-23
 
 ### Added

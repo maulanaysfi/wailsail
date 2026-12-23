@@ -47,6 +47,7 @@ type Service struct {
 	overviewMu  sync.Mutex
 	crdCache    map[*Clients]map[schema.GroupKind]crdCacheEntry
 	healthCache map[*Clients]healthSnapshot
+	helmCache   map[*Clients]map[string]cachedHelmManifest
 }
 
 // NewService builds a KubeService.
