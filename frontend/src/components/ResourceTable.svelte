@@ -29,6 +29,7 @@
   import { kindKey, resourceKey } from "../lib/resources";
   import { unreadyWorkloadCells, workloadColumnIndices } from "../lib/specs";
   import RowContextMenu, { buildRowMenuItems } from "./RowContextMenu.svelte";
+  import MorphLoader from "./MorphLoader.svelte";
 
   let { active = true }: { active?: boolean } = $props();
 
@@ -700,7 +701,7 @@
       </tbody>
     </table>
     {#if loading}
-      <div class="table-loading"><p class="loading-state">Loading…</p></div>
+      <div class="table-loading"><MorphLoader label="Loading resources…" /></div>
     {:else if view.length === 0}
       <p class="empty">{filter ? "No matches" : hasError ? "Unable to load resources" : "No resources"}</p>
     {/if}

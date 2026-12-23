@@ -6,6 +6,7 @@
     type ContainerMetrics,
     type EventInfo,
     type HelmReleaseDetail,
+    type ServiceSummary,
   } from "../lib/api";
   import { app, cssZoom, refOf, type Selection } from "../lib/store.svelte";
   import {
@@ -18,13 +19,17 @@
   import {
     buildContainersList,
     buildControlledPodsPlan,
+    buildHttpRouteSections,
     buildSpecRows,
+    extractHttpRouteResolvedServices,
   } from "../lib/specs";
   import { startPointerDrag } from "../lib/dom";
   import { kindKey, ownerJumpKinds, restartableKinds, scalableKinds, workloadLogKinds } from "../lib/resources";
   import ConfigDataTable from "./ConfigDataTable.svelte";
   import ControlledPodsSection from "./ControlledPodsSection.svelte";
+  import DetailSkeleton from "./DetailSkeleton.svelte";
   import HelmReleaseOverview from "./HelmReleaseOverview.svelte";
+  import HttpRouteSpec from "./HttpRouteSpec.svelte";
   import Icon from "./Icon.svelte";
   import YamlEditor from "./YamlEditor.svelte";
 
@@ -48,6 +53,7 @@
   let helmUserOnly = $state(false);
   let rollingBackRev = $state<number | null>(null);
   let events = $state<EventInfo[]>([]);
+  let services = $state<ServiceSummary[]>([]);
   let metrics = $state<Record<string, ContainerMetrics>>({});
   let metricsAvailable = $state(false);
   let yaml = $state("");
@@ -73,7 +79,10 @@
 
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
+  const isHttpRoute = $derived(kk === "gateway.networking.k8s.io/HTTPRoute");
   const isHelmRelease = $derived(kk === "helm.sh/Release");
+  const httpRouteSections = $derived(isHttpRoute ? buildHttpRouteSections(obj) : []);
+  const httpRouteServices = $derived(isHttpRoute ? extractHttpRouteResolvedServices(obj, sel.namespace) : []);
   const canWorkloadLogs = $derived(workloadLogKinds.has(kk));
   const canJumpOwner = $derived(ownerJumpKinds.has(kk));
   const canForward = $derived(kk === "/Pod" || kk === "/Service");
@@ -128,6 +137,7 @@
       if (seq !== loadSeq) return;
       obj = (detail.object as Record<string, any>) ?? null;
       events = detail.events ?? [];
+      services = detail.services ?? [];
       metrics = (detail.metrics as Record<string, ContainerMetrics>) ?? {};
       metricsAvailable = !!detail.metricsAvailable;
       yaml = detail.yaml ?? "";
@@ -141,6 +151,7 @@
         obj = null;
         helmDetail = null;
         events = [];
+        services = [];
         metrics = {};
         metricsAvailable = false;
         yaml = "";
@@ -198,6 +209,7 @@
         tab = "overview";
       }
       events = [];
+      services = [];
       metrics = {};
       metricsAvailable = false;
       yaml = "";
@@ -632,7 +644,7 @@
           {copyBtn}
         />
       {:else if loading && !obj}
-        <p class="loading-state">Loading…</p>
+        <DetailSkeleton />
       {:else if !obj && error}
         <p class="empty">Unable to load {sel.type.kind} details.</p>
       {:else if obj}
@@ -748,7 +760,12 @@
           </dl>
         </section>
 
-        {#if specRows.length > 0 || selectorGroups.length > 0 || serviceFqdn}
+        {#if isHttpRoute && httpRouteSections.length > 0}
+          <section class="section">
+            <h4>Specification &amp; status</h4>
+            <HttpRouteSpec sections={httpRouteSections} resetKey={selResetKey} />
+          </section>
+        {:else if specRows.length > 0 || selectorGroups.length > 0 || serviceFqdn}
           <section class="section">
             <h4>Specification &amp; status</h4>
             <dl class="kv-grid">
@@ -757,7 +774,17 @@
                 {@const open = !!expandedMeta[ek]}
                 {@const displayVal = r.fullValue && open ? r.fullValue : r.value}
                 <dt>{r.label}</dt>
-                {#if r.copy}
+                {#if r.link}
+                  <dd class="val-copy">
+                    {#if r.copy}{@render copyBtn(displayVal, ek, r.label)}{/if}
+                    <button
+                      type="button"
+                      class={`obj-link ${r.mono ? "mono " : ""}${r.tone ? `tone-${r.tone}` : ""}`}
+                      onclick={() => app.jumpToResource(r.link, r.link?.namespace ?? "")}
+                      title={`Open ${r.link.kind} ${r.link.name}`}
+                    >{displayVal}</button>
+                  </dd>
+                {:else if r.copy}
                   <dd class="val-copy">
                     {@render copyBtn(displayVal, ek, r.label)}
                     <span class={`val-text ${r.mono ? "mono " : ""}${r.tone ? `tone-${r.tone}` : ""}`}>{displayVal}{#if r.fullValue}<button
@@ -876,6 +903,72 @@
           <ControlledPodsSection plan={podsPlan} resetKey={selResetKey} scrollToken={overviewScrollToken} />
         {/if}
 
+        {#if isPod}
+          <section class="section">
+            <h4>Service ({services.length})</h4>
+            {#if services.length === 0}
+              <p class="muted empty-inline">No matching services.</p>
+            {:else}
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Cluster IP</th>
+                    <th>Ports</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each services as svc (`${svc.namespace}/${svc.name}`)}
+                    <tr
+                      class="svc-row"
+                      ondblclick={() => app.jumpToResource({ kind: "Service", name: svc.name }, svc.namespace)}
+                    >
+                      <td class="mono val-text svc-name">{svc.name}</td>
+                      <td class="val-text">{svc.type || "—"}</td>
+                      <td class="mono val-text">{svc.clusterIP || "—"}</td>
+                      <td class="mono val-text">{svc.ports || "—"}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+          </section>
+        {/if}
+
+        {#if isHttpRoute}
+          <section class="section">
+            <h4>Resolved Service ({httpRouteServices.length})</h4>
+            {#if httpRouteServices.length === 0}
+              <p class="muted empty-inline">No resolved services.</p>
+            {:else}
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Namespace</th>
+                    <th>Port</th>
+                    <th>Weight</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each httpRouteServices as svc (svc.key)}
+                    <tr
+                      class="svc-row"
+                      ondblclick={() => app.jumpToResource({ kind: "Service", name: svc.name }, svc.namespace)}
+                    >
+                      <td class="mono val-text svc-name">{svc.name}</td>
+                      <td class="mono val-text">{svc.namespace || "—"}</td>
+                      <td class="mono val-text">{svc.port}</td>
+                      <td class="mono val-text">{svc.weight}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+          </section>
+        {/if}
+
         <section class="section">
           <h4>Events ({events.length})</h4>
           {#if events.length === 0}
@@ -920,7 +1013,7 @@
       {@render copyBtn(helmDetail?.manifest ?? "", "helm:manifest", "rendered manifest")}
     </div>
     {#if loading && !helmDetail}
-      <p class="loading-state">Loading…</p>
+      <DetailSkeleton mode="yaml" />
     {:else}
       <YamlEditor readonly value={helmDetail?.manifest ?? ""} placeholder="No manifest." />
     {/if}
@@ -945,7 +1038,7 @@
       )}
     </div>
     {#if loading && !(isHelmRelease ? helmDetail : yaml)}
-      <p class="loading-state">Loading…</p>
+      <DetailSkeleton mode="yaml" />
     {:else if editing}
       <YamlEditor bind:value={draft} onkeydown={onKey} placeholder="" />
     {:else}
@@ -1419,5 +1512,29 @@
     display: flex;
     gap: var(--space-2);
     margin-top: var(--space-2);
+  }
+  .obj-link {
+    all: unset;
+    cursor: pointer;
+    color: var(--accent);
+    word-break: break-word;
+  }
+  .obj-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .obj-link:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius);
+  }
+  .svc-row {
+    cursor: pointer;
+  }
+  .svc-row:hover td {
+    background: var(--hover);
+  }
+  .svc-name {
+    color: var(--text-strong);
   }
 </style>

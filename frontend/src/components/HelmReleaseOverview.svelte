@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { HelmReleaseDetail } from "../lib/api";
   import { age, toneFor } from "../lib/format";
+  import MorphLoader from "./MorphLoader.svelte";
   import { app } from "../lib/store.svelte";
 
   let {
@@ -36,7 +37,7 @@
 </script>
 
 {#if loading && !detail}
-  <p class="loading-state">Loading…</p>
+  <MorphLoader label="Loading Helm release…" />
 {:else if detail}
   {@const fullChart = detail.chartVersion ? `${detail.chart}-${detail.chartVersion}` : detail.chart}
   <section class="section">

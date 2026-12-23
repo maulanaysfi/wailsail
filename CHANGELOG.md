@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Pod DetailDrawer Node Link & Matching Services (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Made Pod `Node` names single-clickable (underlined on hover) to open the related `Node`, and added a `Service` section between `Conditions` and `Events` listing same-namespace Services whose selector matches the Pod's labels (double-click to open).
+- **HTTPRoute DetailDrawer Spec Tree & Resolved Services (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`)**: Rendered `HTTPRoute` `spec` and `status` with YAML-like indentation without `-` list markers and per-item `Show more` / `Show less` toggles (collapsed to item names by default), plus a `Resolved Service` section between `Specification & status` and `Events` with double-click navigation.
+- **Dynamic Loading Animations (`MorphLoader.svelte`, `DetailSkeleton.svelte`)**: Replaced text loading indicators with a shimmer skeleton in `DetailDrawer` (`Overview`, `YAML`, `Manifest`) and a centered morphing square across workspace views (`App.svelte`, `ResourceTable`, `OverviewHealth`, `OverviewResources`, `HelmReleaseOverview`, `BottomDock`), respecting `prefers-reduced-motion`.
+
+### Changed
+- **Network Sidebar Group (`resources.ts`)**: Moved `GatewayClass`, `Gateway`, `HTTPRoute`, `CiliumNetworkPolicy`, and `CiliumClusterwideNetworkPolicy` into the `Network` section; unavailable CRDs remain hidden automatically when absent from cluster discovery.
+
+### Fixed
+- **Graceful Shell Session Termination (`internal/exec/exec.go`)**: Sent EOF (`\x04`) and waited up to 300ms for the remote stream to exit before closing `stdin` and cancelling the context, preventing orphaned shell processes in containers.
+- **Context Switch Dock Prompt (`store.svelte.ts`)**: Prompted `"Switch context and close N open dock session(s)?"` before switching contexts when logs or shell tabs are open, closing all dock sessions if confirmed and aborting the switch if cancelled.
+
 ## [0.4.1-beta] - 2026-12-21
 
 ### Fixed

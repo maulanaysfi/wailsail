@@ -27,5 +27,6 @@ export type {
     PodMetricsResult,
     ResourceGauge,
     ResourceRef,
-    ResourceType
+    ResourceType,
+    ServiceSummary
 } from "./models.js";

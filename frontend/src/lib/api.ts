@@ -15,6 +15,7 @@ export type {
   ApplyResult,
   ObjectDetail,
   EventInfo,
+  ServiceSummary,
   ContainerMetrics,
   HelmReleaseDetail,
   ClusterHealthResult,

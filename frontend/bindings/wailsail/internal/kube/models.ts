@@ -221,7 +221,8 @@ export interface NodeSummary {
 
 /**
  * ObjectDetail bundles the structured object, its YAML representation,
- * neated YAML, related Kubernetes events, and live container metrics.
+ * neated YAML, related Kubernetes events, live container metrics, and
+ * matching Services (for Pods).
  */
 export interface ObjectDetail {
     "object": { [_ in string]?: any } | null;
@@ -230,6 +231,7 @@ export interface ObjectDetail {
     "events": EventInfo[] | null;
     "metrics": { [_ in string]?: ContainerMetrics } | null;
     "metricsAvailable": boolean;
+    "services"?: ServiceSummary[] | null;
 }
 
 /**
@@ -288,4 +290,15 @@ export interface ResourceType {
     "namespaced": boolean;
     "shortNames": string[] | null;
     "verbs": string[] | null;
+}
+
+/**
+ * ServiceSummary describes a Kubernetes Service whose selector matches a Pod.
+ */
+export interface ServiceSummary {
+    "name": string;
+    "namespace": string;
+    "type": string;
+    "clusterIP": string;
+    "ports": string;
 }

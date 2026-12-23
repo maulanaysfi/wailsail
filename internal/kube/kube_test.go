@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -630,5 +631,31 @@ func TestFetchObjectMetricsAvailability(t *testing.T) {
 	hasPodSample = true
 	if m, avail := svc.fetchObjectMetrics(c, "Pod", "prod", "web-1", nil); !avail || m["app"].CPUMilli != 100 {
 		t.Fatalf("expected pod sample with avail=true, got avail=%v metrics=%+v", avail, m)
+	}
+}
+
+func TestMatchServicesForPod(t *testing.T) {
+	list := &corev1.ServiceList{Items: []corev1.Service{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "prod"},
+			Spec: corev1.ServiceSpec{
+				Type:      corev1.ServiceTypeClusterIP,
+				ClusterIP: "10.96.0.10",
+				Selector:  map[string]string{"app": "web", "tier": "fe"},
+				Ports:     []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt32(8080)}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "prod"},
+			Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "api"}},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "headless-no-sel", Namespace: "prod"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName},
+		},
+	}}
+	got := matchServicesForPod(map[string]string{"app": "web", "tier": "fe", "pod-template-hash": "abc"}, list)
+	if len(got) != 1 || got[0].Name != "web" || got[0].Ports != "80->8080/TCP" {
+		t.Fatalf("unexpected matching services: %+v", got)
 	}
 }

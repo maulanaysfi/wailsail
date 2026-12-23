@@ -264,8 +264,18 @@ type ContainerMetrics struct {
 	MemoryBytes int64 `json:"memoryBytes"` // bytes
 }
 
+// ServiceSummary describes a Kubernetes Service whose selector matches a Pod.
+type ServiceSummary struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Type      string `json:"type"`
+	ClusterIP string `json:"clusterIP"`
+	Ports     string `json:"ports"`
+}
+
 // ObjectDetail bundles the structured object, its YAML representation,
-// neated YAML, related Kubernetes events, and live container metrics.
+// neated YAML, related Kubernetes events, live container metrics, and
+// matching Services (for Pods).
 type ObjectDetail struct {
 	Object           map[string]any              `json:"object"`
 	YAML             string                      `json:"yaml"`
@@ -273,6 +283,7 @@ type ObjectDetail struct {
 	Events           []EventInfo                 `json:"events"`
 	Metrics          map[string]ContainerMetrics `json:"metrics"`
 	MetricsAvailable bool                        `json:"metricsAvailable"`
+	Services         []ServiceSummary            `json:"services,omitempty"`
 }
 
 // PodMetricsResult holds container metrics for pods and whether metrics.k8s.io responded.
@@ -304,6 +315,10 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 	}
 	evs, _ := s.listObjectEvents(c, ref.Kind, namespace, name, string(obj.GetUID()))
 	metrics, metricsAvailable := s.fetchObjectMetrics(c, ref.Kind, namespace, name, clean.Object)
+	var services []ServiceSummary
+	if ref.Group == "" && ref.Kind == "Pod" && namespace != "" && c.Typed != nil {
+		services = s.listPodServices(c, namespace, obj.GetLabels())
+	}
 	return ObjectDetail{
 		Object:           clean.Object,
 		YAML:             string(b),
@@ -311,7 +326,69 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 		Events:           evs,
 		Metrics:          metrics,
 		MetricsAvailable: metricsAvailable,
+		Services:         services,
 	}, nil
+}
+
+func (s *Service) listPodServices(c *Clients, namespace string, podLabels map[string]string) []ServiceSummary {
+	if len(podLabels) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	list, err := c.Typed.CoreV1().Services(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil
+	}
+	return matchServicesForPod(podLabels, list)
+}
+
+func matchServicesForPod(podLabels map[string]string, list *corev1.ServiceList) []ServiceSummary {
+	if len(podLabels) == 0 || list == nil || len(list.Items) == 0 {
+		return nil
+	}
+	var out []ServiceSummary
+	for i := range list.Items {
+		svc := &list.Items[i]
+		if len(svc.Spec.Selector) == 0 {
+			continue
+		}
+		matched := true
+		for k, v := range svc.Spec.Selector {
+			if podLabels[k] != v {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		ports := make([]string, 0, len(svc.Spec.Ports))
+		for _, p := range svc.Spec.Ports {
+			target := p.TargetPort.String()
+			if target == "" || target == "0" {
+				target = fmt.Sprintf("%d", p.Port)
+			}
+			proto := string(p.Protocol)
+			if proto == "" {
+				proto = "TCP"
+			}
+			if target != fmt.Sprintf("%d", p.Port) {
+				ports = append(ports, fmt.Sprintf("%d->%s/%s", p.Port, target, proto))
+			} else {
+				ports = append(ports, fmt.Sprintf("%d/%s", p.Port, proto))
+			}
+		}
+		out = append(out, ServiceSummary{
+			Name:      svc.Name,
+			Namespace: svc.Namespace,
+			Type:      string(svc.Spec.Type),
+			ClusterIP: svc.Spec.ClusterIP,
+			Ports:     strings.Join(ports, ", "),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // CheckObject verifies that a resource still exists on the API server before

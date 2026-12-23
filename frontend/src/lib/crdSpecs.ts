@@ -1,5 +1,12 @@
 import { isPlainObject, toneFor } from "./format.ts";
 
+export interface KVLink {
+  apiVersion?: string;
+  kind: string;
+  name: string;
+  namespace?: string;
+}
+
 export interface KV {
   label: string;
   value: string;
@@ -8,6 +15,7 @@ export interface KV {
   tone?: string;
   mono?: boolean;
   copy?: boolean;
+  link?: KVLink;
 }
 
 export interface SelectorChip {
@@ -159,7 +167,7 @@ export interface KvBuilder {
   add: (
     label: string,
     val: unknown,
-    opts?: { tone?: string; mono?: boolean; copy?: boolean; fullValue?: string; moreCount?: number },
+    opts?: { tone?: string; mono?: boolean; copy?: boolean; fullValue?: string; moreCount?: number; link?: KVLink },
   ) => void;
   addList: (label: string, items: string[], opts?: { mono?: boolean; copy?: boolean; separator?: string }) => void;
   hasLabel: (label: string) => boolean;
@@ -190,6 +198,7 @@ export function createKvBuilder(): KvBuilder {
       tone: opts?.tone,
       mono: opts?.mono,
       copy: opts?.copy,
+      link: opts?.link,
     });
   };
 

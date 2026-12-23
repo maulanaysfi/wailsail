@@ -9,6 +9,7 @@
   } from "../lib/api";
   import { formatCPUMilli, formatMemoryBytes } from "../lib/format";
   import { app } from "../lib/store.svelte";
+  import MorphLoader from "./MorphLoader.svelte";
 
   let data = $state<ClusterResourcesResult | null>(null);
   let loading = $state(true);
@@ -121,7 +122,7 @@
 
 <section class="overview-page">
   {#if loading && !data}
-    <p class="loading-state">Loading…</p>
+    <MorphLoader label="Loading cluster resources…" />
   {:else if data}
     <div class="top-grid">
       <section class="panel-box">

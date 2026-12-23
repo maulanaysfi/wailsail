@@ -33,8 +33,10 @@ import {
 import {
   buildContainersList,
   buildControlledPodsPlan,
+  buildHttpRouteSections,
   buildSelectorEntries,
   buildSpecRows,
+  extractHttpRouteResolvedServices,
   filterControlledPods,
   podSummaryColumns,
   unreadyWorkloadCells,
@@ -686,4 +688,51 @@ test("eventTypeTone and eventReasonTone color Warning, Normal, and critical reas
   assert.equal(eventReasonTone("Killing", "Normal"), "muted");
   assert.equal(eventReasonTone("Pulled", "Normal"), "muted");
   assert.equal(eventReasonTone("OOMKilled"), "bad");
+});
+
+test("buildHttpRouteSections and extractHttpRouteResolvedServices parse HTTPRoute specs and backends", () => {
+  const route = {
+    spec: {
+      parentRefs: [{ group: "gateway.networking.k8s.io", kind: "Gateway", name: "edge-gw", namespace: "infra", sectionName: "https" }],
+      hostnames: ["app.example.com"],
+      rules: [
+        {
+          backendRefs: [
+            { name: "web", port: 80, weight: 90 },
+            { name: "web-canary", namespace: "canary", port: 8080, weight: 10 },
+            { group: "custom.io", kind: "Bucket", name: "static" },
+          ],
+        },
+      ],
+    },
+    status: {
+      parents: [{ parentRef: { name: "edge-gw" }, controllerName: "cilium.io/gateway-controller" }],
+    },
+  };
+  const sections = buildHttpRouteSections(route);
+  assert.deepEqual(
+    sections.map((s) => s.title),
+    ["Parent refs", "Hostnames", "Rules", "Status / Parents"],
+  );
+  assert.equal(sections[0].entries[0].name, "edge-gw");
+  assert.ok(sections[0].entries[0].fields.some((f) => f.key === "sectionName" && f.value === "https"));
+
+  const svcs = extractHttpRouteResolvedServices(route, "prod");
+  assert.equal(svcs.length, 2);
+  assert.deepEqual(svcs[0], { key: "prod/web:80", name: "web", namespace: "prod", port: "80", weight: "90" });
+  assert.deepEqual(svcs[1], { key: "canary/web-canary:8080", name: "web-canary", namespace: "canary", port: "8080", weight: "10" });
+});
+
+test("groupResources moves Gateway API and Cilium network policies into Network and hides missing CRDs", () => {
+  const groups = groupResources([
+    { group: "", version: "v1", resource: "services", kind: "Service", namespaced: true },
+    { group: "gateway.networking.k8s.io", version: "v1", resource: "httproutes", kind: "HTTPRoute", namespaced: true },
+    { group: "cilium.io", version: "v2", resource: "ciliumnetworkpolicies", kind: "CiliumNetworkPolicy", namespaced: true },
+  ]);
+  const net = groups.find((g) => g.name === "Network");
+  assert.ok(net);
+  assert.deepEqual(
+    net.items.map((r) => r.kind),
+    ["Service", "HTTPRoute", "CiliumNetworkPolicy"],
+  );
 });

@@ -264,7 +264,11 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
     add("Phase", status.phase, { tone: toneFor(status.phase ?? "") });
     add("Reason", status.reason);
     add("QoS class", status.qosClass);
-    add("Node", spec.nodeName, { mono: true, copy: true });
+    add("Node", spec.nodeName, {
+      mono: true,
+      copy: true,
+      link: spec.nodeName ? { kind: "Node", name: String(spec.nodeName) } : undefined,
+    });
     add("Pod IP", status.podIP, { mono: true, copy: true });
     add("Host IP", status.hostIP, { mono: true, copy: true });
     add("Service account", spec.serviceAccountName, { mono: true, copy: true });
@@ -440,6 +444,173 @@ export function buildContainersList(
   const out: ContainerSummary[] = [];
   for (const c of podSpec.initContainers ?? []) out.push(formatContainer(c, "init"));
   for (const c of podSpec.containers ?? []) out.push(formatContainer(c, "main"));
+  return out;
+}
+
+export interface HttpRouteField {
+  key: string;
+  value?: string;
+  mono?: boolean;
+  tone?: string;
+  children?: HttpRouteField[];
+}
+
+export interface HttpRouteEntry {
+  id: string;
+  name: string;
+  summary?: string;
+  fields: HttpRouteField[];
+}
+
+export interface HttpRouteSection {
+  id: string;
+  title: string;
+  entries: HttpRouteEntry[];
+}
+
+export interface HttpRouteResolvedService {
+  key: string;
+  name: string;
+  namespace: string;
+  port: string;
+  weight: string;
+}
+
+function buildGenericRouteFields(obj: Record<string, unknown>): HttpRouteField[] {
+  const fields: HttpRouteField[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      fields.push({
+        key: k,
+        value: String(v),
+        mono: true,
+        tone: k === "status" ? toneFor(String(v)) : undefined,
+      });
+    } else if (Array.isArray(v)) {
+      if (v.length === 0) continue;
+      const children: HttpRouteField[] = v
+        .map((item, idx): HttpRouteField | null => {
+          if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+            return { key: `#${idx + 1}`, value: String(item), mono: true };
+          }
+          if (isPlainObject(item)) {
+            const label =
+              typeof item.name === "string" && item.name
+                ? item.name
+                : typeof item.type === "string" && item.type
+                  ? item.type
+                  : `#${idx + 1}`;
+            return { key: label, children: buildGenericRouteFields(item) };
+          }
+          return null;
+        })
+        .filter((x): x is HttpRouteField => x !== null);
+      if (children.length) fields.push({ key: k, children });
+    } else if (isPlainObject(v)) {
+      const children = buildGenericRouteFields(v);
+      if (children.length) fields.push({ key: k, children });
+    }
+  }
+  return fields;
+}
+
+/** Build YAML-like indented sections for HTTPRoute `spec` and `status` without `-` markers. */
+export function buildHttpRouteSections(obj: Record<string, any> | null): HttpRouteSection[] {
+  if (!obj) return [];
+  const spec = isPlainObject(obj.spec) ? obj.spec : {};
+  const status = isPlainObject(obj.status) ? obj.status : {};
+  const sections: HttpRouteSection[] = [];
+
+  if (Array.isArray(spec.parentRefs) && spec.parentRefs.length > 0) {
+    sections.push({
+      id: "parentRefs",
+      title: "Parent refs",
+      entries: spec.parentRefs.filter(isPlainObject).map((p, i) => ({
+        id: `pr-${i}`,
+        name: String(p.name ?? `parent-${i + 1}`),
+        fields: buildGenericRouteFields(p),
+      })),
+    });
+  }
+
+  if (Array.isArray(spec.hostnames) && spec.hostnames.length > 0) {
+    sections.push({
+      id: "hostnames",
+      title: "Hostnames",
+      entries: spec.hostnames.map((h, i) => ({
+        id: `host-${i}`,
+        name: String(h),
+        fields: [],
+      })),
+    });
+  }
+
+  if (Array.isArray(spec.rules) && spec.rules.length > 0) {
+    sections.push({
+      id: "rules",
+      title: "Rules",
+      entries: spec.rules.filter(isPlainObject).map((rule, i) => {
+        const firstBackend = Array.isArray(rule.backendRefs) ? rule.backendRefs[0] : null;
+        const ruleName =
+          typeof rule.name === "string" && rule.name
+            ? rule.name
+            : isPlainObject(firstBackend) && firstBackend.name
+              ? String(firstBackend.name)
+              : `Rule ${i + 1}`;
+        return {
+          id: `rule-${i}`,
+          name: ruleName,
+          fields: buildGenericRouteFields(rule),
+        };
+      }),
+    });
+  }
+
+  if (Array.isArray(status.parents) && status.parents.length > 0) {
+    sections.push({
+      id: "statusParents",
+      title: "Status / Parents",
+      entries: status.parents.filter(isPlainObject).map((p, i) => {
+        const pr = isPlainObject(p.parentRef) ? p.parentRef : {};
+        const name = String(pr.name ?? p.controllerName ?? `parent-${i + 1}`);
+        return {
+          id: `sp-${i}`,
+          name,
+          fields: buildGenericRouteFields(p),
+        };
+      }),
+    });
+  }
+
+  return sections;
+}
+
+/** Extract resolved Service backendRefs from an HTTPRoute manifest. */
+export function extractHttpRouteResolvedServices(
+  obj: Record<string, any> | null,
+  fallbackNamespace: string,
+): HttpRouteResolvedService[] {
+  if (!obj || !isPlainObject(obj.spec) || !Array.isArray(obj.spec.rules)) return [];
+  const seen = new Set<string>();
+  const out: HttpRouteResolvedService[] = [];
+  for (const rule of obj.spec.rules) {
+    if (!isPlainObject(rule) || !Array.isArray(rule.backendRefs)) continue;
+    for (const ref of rule.backendRefs) {
+      if (!isPlainObject(ref) || !ref.name) continue;
+      const group = String(ref.group ?? "");
+      const kind = String(ref.kind ?? "Service");
+      if ((group !== "" && group !== "core") || kind !== "Service") continue;
+      const name = String(ref.name);
+      const namespace = String(ref.namespace ?? fallbackNamespace ?? "");
+      const port = ref.port !== undefined && ref.port !== null ? String(ref.port) : "—";
+      const weight = ref.weight !== undefined && ref.weight !== null ? String(ref.weight) : "—";
+      const key = `${namespace}/${name}:${port}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, name, namespace, port, weight });
+    }
+  }
   return out;
 }
 

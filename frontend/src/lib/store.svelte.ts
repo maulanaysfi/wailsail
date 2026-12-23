@@ -223,11 +223,21 @@ class AppState {
       preserveOverview?: OverviewPage | null;
     },
   ) {
+    const isSwitch = this.context !== name;
+    if (this.context && isSwitch && this.dock.length > 0) {
+      const n = this.dock.length;
+      const ok = await this.confirm(
+        "Switch context?",
+        `Switch context and close ${n} open dock session${n === 1 ? "" : "s"}?`,
+        true,
+      );
+      if (!ok) return;
+      this.closeAllDock();
+    }
     const seq = ++this.#hydrateSeq;
     const wantResKey = opts?.preserveResourceKey ?? (this.current ? resourceKey(this.current) : "");
     const wantSelection = opts?.preserveSelection !== undefined ? opts.preserveSelection : (this.context === name ? this.selection : null);
 
-    const isSwitch = this.context !== name;
     const wantOverview: OverviewPage | null =
       opts?.preserveOverview !== undefined ? opts.preserveOverview : (isSwitch ? "health" : this.overviewPage);
     this.context = name;

@@ -4,6 +4,7 @@
   import { age } from "../lib/format";
   import { app } from "../lib/store.svelte";
   import Select from "./Select.svelte";
+  import MorphLoader from "./MorphLoader.svelte";
 
   let hours = $state(7);
   let data = $state<ClusterHealthResult | null>(null);
@@ -103,7 +104,7 @@
 
 <section class="overview-page">
   {#if loading && !data}
-    <p class="loading-state">Loading…</p>
+    <MorphLoader label="Loading cluster health…" />
   {:else if data}
     {#if (data.cards?.length ?? 0) === 0}
       <p class="muted empty-cards">No resources found in cluster.</p>
