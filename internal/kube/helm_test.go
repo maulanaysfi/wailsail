@@ -254,6 +254,43 @@ metadata:
 	}
 }
 
+func TestDiffHelmObjectDetectsReplicaImageDataAndServiceDrift(t *testing.T) {
+	desiredDep := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata":   map[string]any{"name": "web", "namespace": "prod"},
+		"spec": map[string]any{
+			"replicas": int64(3),
+			"template": map[string]any{
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "app", "image": "nginx:1.27"}},
+				},
+			},
+		},
+	}}
+	liveDep := desiredDep.DeepCopy()
+	_ = unstructured.SetNestedField(liveDep.Object, int64(2), "spec", "replicas")
+	diffs := diffHelmObject(desiredDep, liveDep)
+	if len(diffs) != 1 || !strings.Contains(diffs[0], "replicas desired 3, live 2") {
+		t.Fatalf("expected replica drift diff, got %+v", diffs)
+	}
+	if same := diffHelmObject(desiredDep, desiredDep); len(same) != 0 {
+		t.Fatalf("expected no diffs when matching, got %+v", same)
+	}
+
+	desiredCM := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "cfg"},
+		"data": map[string]any{"MODE": "prod"},
+	}}
+	liveCM := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "cfg"},
+		"data": map[string]any{"MODE": "dev"},
+	}}
+	if cmDiffs := diffHelmObject(desiredCM, liveCM); len(cmDiffs) != 1 || !strings.Contains(cmDiffs[0], "MODE") {
+		t.Fatalf("expected ConfigMap drift diff, got %+v", cmDiffs)
+	}
+}
+
 func TestUninstallHelmReleasePreservesSecretsOnDeleteError(t *testing.T) {
 	c, dyn := newTestHelmClients()
 	rel := sampleHelmRelease(1, "deployed", 1)

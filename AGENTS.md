@@ -86,9 +86,12 @@ flowchart LR
   - `Watch(contextName string, ref ResourceRef, namespace, streamID string) (string, error)` — requests `meta.k8s.io/v1` `Table` rows, coalesces updates every 150ms, relists on `410 Gone`, emits `WatchEvent` (`reset`, `columns`, `upserts`, `deletes`, `error`)
   - `WatchFiltered(contextName string, ref ResourceRef, namespace, labelSelector, fieldSelector, streamID string) (string, error)` — selector-filtered table watch variant used by `DetailDrawer` controlled `Pods` views
   - `StopWatch(streamID string)`
-  - `GetDetail(contextName string, ref ResourceRef, namespace, name string) (ObjectDetail, error)` — returns structured object, YAML without `managedFields`, neated YAML (`ObjectToNeatYAML`), related Kubernetes events, live container CPU/memory usage (`ContainerMetrics` via `metrics.k8s.io/v1beta1`), and whether metrics are available (`metricsAvailable`)
+  - `GetDetail(contextName string, ref ResourceRef, namespace, name string) (ObjectDetail, error)` — returns structured object, YAML without `managedFields`, neated YAML (`ObjectToNeatYAML`), related Kubernetes events, live container CPU/memory usage (`ContainerMetrics` via `metrics.k8s.io/v1beta1`), whether metrics are available (`metricsAvailable`), and matching `ServiceSummary` rows for Pods
   - `CheckObject(contextName string, ref ResourceRef, namespace, name string) error` — verifies a target object still exists before navigation, returning a descriptive error when deleted or unreadable
   - `PodMetrics(contextName, namespace string) (PodMetricsResult, error)` — returns live container CPU/memory usage for pods in a namespace (or all namespaces) and whether `metrics.k8s.io/v1beta1` responded
+  - `NodeMetrics(contextName string) (NodeMetricsResult, error)` — returns live CPU/memory usage and allocatable capacity per node
+  - `CordonNode(contextName, name string, unschedulable bool) error` — toggles `spec.unschedulable` on a node
+  - `DrainNode(contextName, name string, opts DrainOptions) (DrainResult, error)` — cordons a node and evicts or deletes eligible pods using `DrainOptions`
   - `Apply(contextName, manifest, defaultNamespace string) ([]ApplyResult, error)` — multi-document YAML/JSON + `List` expansion via Server-Side Apply (`fieldManager: "wailsail"`)
   - `Update(contextName string, ref ResourceRef, namespace, name, manifest, baseManifest string) (ApplyResult, error)` — single-object full replacement (`PUT`, matching `kubectl edit` so deletions of foreign-managed fields such as `finalizers` or labels take effect) for `DetailDrawer` YAML edits, rejecting immutable identity changes (`kind`, `apiVersion` group, `metadata.name`, `metadata.namespace`) and rebasing non-conflicting user edits onto the latest server `resourceVersion` on `409 Conflict`
   - `Delete(contextName string, ref ResourceRef, namespace, name string) error`
@@ -96,6 +99,7 @@ flowchart LR
   - `Restart(contextName string, ref ResourceRef, namespace, name string) error`
   - `PodContainers(contextName, namespace, pod string) ([]ContainerInfo, error)`
   - `GetHelmRelease(contextName, namespace, name string) (HelmReleaseDetail, error)` — decodes `sh.helm.release.v1` Secrets into release metadata, user/merged values, rendered manifest, and revision history
+  - `HelmReleaseStatus(contextName, namespace, name string) (HelmResourceStatus, error)` — asynchronously compares desired manifest objects against live cluster state (`Synced` / `Desynced` + drift diffs)
   - `RollbackHelmRelease(contextName, namespace, name string, revision int) error` — reconciles target revision manifest via Server-Side Apply and records revision `v<N+1>`
   - `UpgradeHelmRelease(contextName, namespace, name, valuesYAML string) error` — re-renders embedded chart templates against edited values, reconciles resources via Server-Side Apply, and records revision `v<N+1>`
   - `UninstallHelmRelease(contextName, namespace, name string) error` — deletes managed manifest resources and release history Secrets

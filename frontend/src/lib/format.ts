@@ -30,6 +30,9 @@ const statusTone: Record<string, "ok" | "warn" | "bad" | "muted"> = {
   active: "ok",
   bound: "ok",
   deployed: "ok",
+  synced: "ok",
+  desynced: "warn",
+  checking: "muted",
   succeeded: "muted",
   completed: "muted",
   complete: "muted",
@@ -161,6 +164,9 @@ export interface ResourceMeter {
   showBar: boolean;
   usedText: string;
   plainText: string;
+  hasReqLimFallback: boolean;
+  reqPart: string;
+  limPart: string;
   requestText: string;
   limitText: string;
   scaleMaxText: string;
@@ -173,8 +179,9 @@ export interface ResourceMeter {
 
 /**
  * Compute container resource progress bar geometry and colour thresholds:
+ * - Disconnected -> plain "N/A" (no progress bar).
  * - No request and no limit -> plain text of current usage (no progress bar).
- * - Metrics unavailable -> hide bar and show Request/Limit summary or N/A.
+ * - Metrics unavailable (connected) -> hide bar and show Req/Lim summary or N/A.
  * - Request defined, no limit -> vertical line mark at 25% (100% track = 4x request).
  * - Limit defined, no request -> track = limit, no vertical line mark.
  * - Both request and limit defined -> track = limit, vertical line mark at (request / limit)%.
@@ -186,10 +193,11 @@ export function buildResourceMeter(
   reqRaw?: string | null,
   limRaw?: string | null,
   metricsAvailable = true,
+  disconnected = false,
 ): ResourceMeter {
   const parse = kind === "cpu" ? parseCPUMilli : parseMemoryBytes;
   const fmt = kind === "cpu" ? formatCPUMilli : formatMemoryBytes;
-  const hasUsed = typeof usedVal === "number" && Number.isFinite(usedVal) && usedVal >= 0;
+  const hasUsed = !disconnected && typeof usedVal === "number" && Number.isFinite(usedVal) && usedVal >= 0;
   const used = hasUsed ? usedVal : 0;
   const req = parse(reqRaw);
   const lim = parse(limRaw);
@@ -199,22 +207,30 @@ export function buildResourceMeter(
   const usedText = hasUsed ? fmt(used) : "N/A";
   const requestText = hasReq ? (reqRaw?.trim() || fmt(req)) : "none";
   const limitText = hasLim ? (limRaw?.trim() || fmt(lim)) : "none";
-  const plainText = hasUsed
-    ? usedText
-    : !metricsAvailable && (hasReq || hasLim)
-      ? hasReq && hasLim
-        ? `req ${requestText} / lim ${limitText}`
-        : hasReq
-          ? `req ${requestText}`
-          : `lim ${limitText}`
-      : usedText;
+  const showReqLim = !disconnected && !hasUsed && !metricsAvailable && (hasReq || hasLim);
+  const reqPart = showReqLim && hasReq ? requestText : "";
+  const limPart = showReqLim && hasLim ? limitText : "";
+  const plainText = disconnected
+    ? "N/A"
+    : hasUsed
+      ? usedText
+      : showReqLim
+        ? hasReq && hasLim
+          ? `Req ${requestText} / Lim ${limitText}`
+          : hasReq
+            ? `Req ${requestText}`
+            : `Lim ${limitText}`
+        : usedText;
 
-  if (!metricsAvailable || (!hasReq && !hasLim)) {
+  if (disconnected || !metricsAvailable || (!hasReq && !hasLim)) {
     return {
       label: kind === "cpu" ? "CPU" : "Memory",
       showBar: false,
       usedText,
       plainText,
+      hasReqLimFallback: showReqLim,
+      reqPart,
+      limPart,
       requestText,
       limitText,
       scaleMaxText: "",
@@ -239,6 +255,9 @@ export function buildResourceMeter(
     showBar: true,
     usedText,
     plainText,
+    hasReqLimFallback: false,
+    reqPart: "",
+    limPart: "",
     requestText,
     limitText,
     scaleMaxText,

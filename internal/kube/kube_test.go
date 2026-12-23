@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -630,5 +631,58 @@ func TestFetchObjectMetricsAvailability(t *testing.T) {
 	hasPodSample = true
 	if m, avail := svc.fetchObjectMetrics(c, "Pod", "prod", "web-1", nil); !avail || m["app"].CPUMilli != 100 {
 		t.Fatalf("expected pod sample with avail=true, got avail=%v metrics=%+v", avail, m)
+	}
+}
+
+func TestMatchServicesForPod(t *testing.T) {
+	list := &corev1.ServiceList{Items: []corev1.Service{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "prod"},
+			Spec: corev1.ServiceSpec{
+				Type:      corev1.ServiceTypeClusterIP,
+				ClusterIP: "10.96.0.10",
+				Selector:  map[string]string{"app": "web", "tier": "fe"},
+				Ports:     []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt32(8080)}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "prod"},
+			Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "api"}},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "headless-no-sel", Namespace: "prod"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName},
+		},
+	}}
+	got := matchServicesForPod(map[string]string{"app": "web", "tier": "fe", "pod-template-hash": "abc"}, list)
+	if len(got) != 1 || got[0].Name != "web" || got[0].Ports != "80->8080/TCP" {
+		t.Fatalf("unexpected matching services: %+v", got)
+	}
+}
+
+func TestParseTableHTTPRouteConditions(t *testing.T) {
+	raw := []byte(`{
+		"kind":"Table","apiVersion":"meta.k8s.io/v1","metadata":{"resourceVersion":"9"},
+		"columnDefinitions":[{"name":"Name","type":"string"}],
+		"rows":[{
+			"cells":["app-route"],
+			"object":{
+				"apiVersion":"gateway.networking.k8s.io/v1","kind":"HTTPRoute",
+				"metadata":{"name":"app-route","namespace":"prod","uid":"u1"},
+				"status":{"parents":[
+					{"conditions":[{"type":"Accepted","status":"True"},{"type":"ResolvedRefs","status":"False"}]}
+				]}
+			}
+		}]
+	}`)
+	res, err := parseTable(raw, nil)
+	if err != nil {
+		t.Fatalf("parseTable: %v", err)
+	}
+	if len(res.Columns) != 3 || res.Columns[1].Name != "Accepted" || res.Columns[2].Name != "Resolved" {
+		t.Fatalf("unexpected columns: %+v", res.Columns)
+	}
+	if res.Rows[0].Cells[1] != "true" || res.Rows[0].Cells[2] != "false" {
+		t.Fatalf("unexpected cells: %+v", res.Rows[0].Cells)
 	}
 }

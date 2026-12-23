@@ -82,6 +82,29 @@ func TestServiceWriteResizeCloseAndShutdown(t *testing.T) {
 	if len(svc.sessions) != 0 {
 		t.Fatalf("expected empty sessions map after shutdown, got %d", len(svc.sessions))
 	}
+
+	// Graceful close sends EOF (Ctrl-D) before cancelling context and waits for done.
+	pr4, pw4 := io.Pipe()
+	defer pr4.Close()
+	ctx4, cancel4 := context.WithCancel(context.Background())
+	done4 := make(chan struct{})
+	ss4 := &session{stdin: pw4, sizes: make(chan remotecommand.TerminalSize, 1), cancel: cancel4, done: done4}
+	eofSeen := make(chan byte, 1)
+	go func() {
+		buf := make([]byte, 8)
+		n, _ := pr4.Read(buf)
+		if n > 0 {
+			eofSeen <- buf[0]
+		}
+		close(done4)
+	}()
+	ss4.close()
+	if b := <-eofSeen; b != '\x04' {
+		t.Fatalf("expected EOF byte 0x04 on close, got %#x", b)
+	}
+	if ctx4.Err() == nil {
+		t.Fatal("close must cancel session context after EOF")
+	}
 }
 
 func TestConnectedEmittedOnceAcrossSizeQueueAndWriter(t *testing.T) {

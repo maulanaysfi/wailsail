@@ -13,6 +13,8 @@
   import BottomDock from "./components/BottomDock.svelte";
   import PortForwardModal from "./components/PortForwardModal.svelte";
   import ApplyModal from "./components/ApplyModal.svelte";
+  import DrainNodeModal from "./components/DrainNodeModal.svelte";
+  import MorphLoader from "./components/MorphLoader.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
 
   let copiedToastId = $state(0);
@@ -112,7 +114,7 @@
           {#if app.current}
             <ResourceTable active={!app.activeTab && !app.overviewPage} />
           {:else if app.resourcesLoading}
-            <p class="loading-state">Loading…</p>
+            <MorphLoader label="Loading resources…" />
           {:else}
             <p class="placeholder">
               {app.connectionError ? `Disconnected from ${app.context || "cluster"}.` : "Select a context to browse resources."}
@@ -174,6 +176,10 @@
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if app.drainNodeName}
+    <DrainNodeModal nodeName={app.drainNodeName} onClose={() => (app.drainNodeName = "")} />
   {/if}
 
   {#if app.confirmRequest}
@@ -338,7 +344,7 @@
     display: none;
   }
   .placeholder,
-  .main-split > :global(.loading-state) {
+  .main-split > :global(.morph-wrap) {
     grid-column: 1 / -1;
     margin: auto;
     color: var(--muted);

@@ -84,6 +84,27 @@ export interface ContextInfo {
 }
 
 /**
+ * DrainOptions controls which pods may be evicted or deleted when draining a node.
+ */
+export interface DrainOptions {
+    "ignoreDaemonSets": boolean;
+    "deleteEmptyDirData": boolean;
+    "force": boolean;
+    "disableEviction": boolean;
+    "gracePeriodSeconds": number;
+}
+
+/**
+ * DrainResult summarizes the outcome of draining a node.
+ */
+export interface DrainResult {
+    "cordoned": boolean;
+    "evicted": number;
+    "skipped": number;
+    "errors"?: string[] | null;
+}
+
+/**
  * EventInfo describes a Kubernetes Event related to a selected object.
  */
 export interface EventInfo {
@@ -162,6 +183,20 @@ export interface HelmReleaseDetail {
     "mergedValues": string;
     "manifest": string;
     "history": HelmRevisionInfo[] | null;
+    "resourceStatus": HelmResourceStatus;
+}
+
+/**
+ * HelmResourceStatus summarizes live cluster state vs desired manifest resources.
+ */
+export interface HelmResourceStatus {
+    "syncStatus": string;
+    "desired": number;
+    "present": number;
+    "ready": number;
+    "missing": number;
+    "drifted": number;
+    "diffs"?: string[] | null;
 }
 
 /**
@@ -209,6 +244,15 @@ export interface NodeAverageSummary {
 }
 
 /**
+ * NodeMetricsResult holds live CPU/memory usage and allocatable capacity per node.
+ */
+export interface NodeMetricsResult {
+    "available": boolean;
+    "metrics": { [_ in string]?: ContainerMetrics } | null;
+    "allocatable": { [_ in string]?: ContainerMetrics } | null;
+}
+
+/**
  * NodeSummary describes CPU, memory, pod usage and health notes for a single Node.
  */
 export interface NodeSummary {
@@ -221,7 +265,8 @@ export interface NodeSummary {
 
 /**
  * ObjectDetail bundles the structured object, its YAML representation,
- * neated YAML, related Kubernetes events, and live container metrics.
+ * neated YAML, related Kubernetes events, live container metrics, and
+ * matching Services (for Pods).
  */
 export interface ObjectDetail {
     "object": { [_ in string]?: any } | null;
@@ -230,6 +275,8 @@ export interface ObjectDetail {
     "events": EventInfo[] | null;
     "metrics": { [_ in string]?: ContainerMetrics } | null;
     "metricsAvailable": boolean;
+    "services"?: ServiceSummary[] | null;
+    "resolvedPods"?: Row[] | null;
 }
 
 /**
@@ -247,11 +294,32 @@ export interface OverviewEvent {
 }
 
 /**
+ * OwnerRef identifies the controlling owner of an object, if any.
+ */
+export interface OwnerRef {
+    "uid"?: string;
+    "apiVersion": string;
+    "kind": string;
+    "name": string;
+}
+
+/**
  * PodMetricsResult holds container metrics for pods and whether metrics.k8s.io responded.
  */
 export interface PodMetricsResult {
     "available": boolean;
     "metrics": { [_ in string]?: ContainerMetrics } | null;
+}
+
+/**
+ * PodResources holds requests and limits for a pod's main container.
+ */
+export interface PodResources {
+    "container"?: string;
+    "cpuRequest"?: string;
+    "cpuLimit"?: string;
+    "memoryRequest"?: string;
+    "memoryLimit"?: string;
 }
 
 /**
@@ -288,4 +356,29 @@ export interface ResourceType {
     "namespaced": boolean;
     "shortNames": string[] | null;
     "verbs": string[] | null;
+}
+
+/**
+ * Row is a compact, display-ready view of one object.
+ */
+export interface Row {
+    "key": string;
+    "uid": string;
+    "name": string;
+    "namespace": string;
+    "created": string;
+    "cells": string[] | null;
+    "owner"?: OwnerRef | null;
+    "podResources"?: PodResources | null;
+}
+
+/**
+ * ServiceSummary describes a Kubernetes Service whose selector matches a Pod.
+ */
+export interface ServiceSummary {
+    "name": string;
+    "namespace": string;
+    "type": string;
+    "clusterIP": string;
+    "ports": string;
 }

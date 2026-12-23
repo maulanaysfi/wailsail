@@ -4,6 +4,7 @@
   import { app } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import LogViewer from "./LogViewer.svelte";
+  import MorphLoader from "./MorphLoader.svelte";
 
   let height = $state(320);
   let terminalPromise: Promise<typeof import("./TerminalView.svelte")> | null = null;
@@ -79,7 +80,7 @@
         />
       {:else}
         {#await loadTerminalView()}
-          <p class="loading-state">Loading terminal…</p>
+          <MorphLoader label="Loading terminal…" />
         {:then mod}
           {@const TerminalView = mod.default}
           <TerminalView

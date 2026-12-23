@@ -100,7 +100,7 @@ func (c *Clients) listTable(ctx context.Context, ref ResourceRef, namespace stri
 	cont := ""
 	for {
 		q := url.Values{"limit": {"500"}}
-		if ref.Kind == "Pod" {
+		if ref.Kind == "Pod" || (ref.Group == "gateway.networking.k8s.io" && ref.Kind == "HTTPRoute") {
 			q.Set("includeObject", "Object")
 		}
 		opts.apply(q)
@@ -323,7 +323,7 @@ func (c *Clients) watchTable(ctx context.Context, ref ResourceRef, namespace, rv
 		"allowWatchBookmarks": {"true"},
 		"timeoutSeconds":      {"300"},
 	}
-	if ref.Kind == "Pod" {
+	if ref.Kind == "Pod" || (ref.Group == "gateway.networking.k8s.io" && ref.Kind == "HTTPRoute") {
 		q.Set("includeObject", "Object")
 	}
 	opts.apply(q)

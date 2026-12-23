@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.2-beta] - 2026-12-23
+
+### Added
+- **Pod DetailDrawer Node Link & Matching Services (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Made Pod `Node` names single-clickable (underlined on hover) to open the related `Node`, and added a `Service` section between `Conditions` and `Events` listing same-namespace Services whose selector matches the Pod's labels (double-click to open).
+- **HTTPRoute & Ingress DetailDrawer Specs & Resolved Pods (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `internal/kube/service.go`)**: Rendered `HTTPRoute` and `Ingress` `spec` and `status` with YAML-like indentation (no `-` list markers, line spacing aligned with `Metadata`, per-item `Show more` / `Show less` toggles), plus `Resolved Service` and `Resolved Pods` sections on `HTTPRoute` with double-click navigation.
+- **Node Cordon, Drain Modal & Usage Columns (`internal/kube/nodes.go`, `DrainNodeModal.svelte`, `RowContextMenu.svelte`, `DetailDrawer.svelte`, `ResourceTable.svelte`)**: Added `Cordon` / `Uncordon` and `Drain` (with a checklist modal for `Ignore DaemonSets`, `Delete emptyDir data`, `Force`, `Disable Eviction API`, and optional grace period) to Node context menu and `DetailDrawer`, and added `CPU Usage` and `Memory Usage` columns on the `Nodes` table.
+- **Helm Release Status & Sync (`internal/kube/helm.go`, `internal/kube/helm_watch.go`, `HelmReleaseOverview.svelte`, `DetailDrawer.svelte`, `ResourceTable.svelte`, `format.ts`)**: Made release sync validation asynchronous (`HelmReleaseStatus` and background `runHelmWatch` checks with bounded concurrency), compared desired manifest objects against live cluster state (`spec.replicas`, container images, `ConfigMap`/`Secret` `data`, `Service` `type`/`ports`, and missing resources) to report `Synced` (green) or `Desynced` (yellow) with drift details, added a `Sync Status` column on `Helm / Releases`, and kept the `Sync` button with confirmation prompt.
+- **HTTPRoute Accepted/Resolved Columns & Boolean Coloring (`internal/kube/table.go`, `internal/kube/watch.go`, `ResourceTable.svelte`)**: Added `Accepted` and `Resolved` boolean columns on `HTTPRoute` derived from `status.parents[].conditions`, and colored boolean cell values across all resource tables (`true` green, `false` red).
+- **Dynamic Loading Animations (`MorphLoader.svelte`, `DetailSkeleton.svelte`)**: Replaced text loading indicators with a shimmer skeleton in `DetailDrawer` (`Overview`, `YAML`, `Manifest`) and a centered morphing square across workspace views (`App.svelte`, `ResourceTable`, `OverviewHealth`, `OverviewResources`, `HelmReleaseOverview`, `BottomDock`), respecting `prefers-reduced-motion`.
+
+### Changed
+- **Network Sidebar Group (`resources.ts`)**: Moved `GatewayClass`, `Gateway`, and `HTTPRoute` into the `Network` section (unavailable CRDs remain hidden automatically when absent from cluster discovery); kept `CiliumNetworkPolicy` and `CiliumClusterwideNetworkPolicy` under their `cilium.io` CRD section.
+
+### Fixed
+- **Graceful Shell Session Termination (`internal/exec/exec.go`)**: Sent EOF (`\x04`) and waited up to 300ms for the remote stream to exit before closing `stdin` and cancelling the context, preventing orphaned shell processes in containers.
+- **Context Switch Dock Prompt (`store.svelte.ts`)**: Prompted `"Switch context and close N open dock session(s)?"` before switching contexts when logs or shell tabs are open, closing all dock sessions if confirmed and aborting the switch if cancelled.
+- **Disconnected Resource Metrics Fallback (`format.ts`, `ResourceTable.svelte`, `DetailDrawer.svelte`, `specs.ts`)**: Displayed muted `N/A` (no bar) when disconnected from the cluster, and muted `Req` / `Lim` labels (`Req X / Lim Y`) when connected without `metrics-server`.
+- **Node Action Icons (`Icon.svelte`, `DetailDrawer.svelte`, `RowContextMenu.svelte`)**: Moved `Cordon` (pause icon), `Uncordon` (play icon), and `Drain` (slash-circle icon) to the icon button group in Node `DetailDrawer` and reused the matching icons in the Node right-click menu.
+
 ## [0.4.1-beta] - 2026-12-21
 
 ### Fixed

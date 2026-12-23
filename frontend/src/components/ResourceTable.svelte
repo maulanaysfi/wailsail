@@ -29,6 +29,7 @@
   import { kindKey, resourceKey } from "../lib/resources";
   import { unreadyWorkloadCells, workloadColumnIndices } from "../lib/specs";
   import RowContextMenu, { buildRowMenuItems } from "./RowContextMenu.svelte";
+  import MorphLoader from "./MorphLoader.svelte";
 
   let { active = true }: { active?: boolean } = $props();
 
@@ -40,6 +41,8 @@
   let totalRows = $state(0);
   let columns = $state<Column[]>([]);
   let podMetrics = $state<Record<string, ContainerMetrics>>({});
+  let nodeMetrics = $state<Record<string, ContainerMetrics>>({});
+  let nodeAlloc = $state<Record<string, ContainerMetrics>>({});
   let metricsAvailable = $state(false);
   let loading = $state(true);
   let hasError = $state(false);
@@ -80,7 +83,9 @@
   const allNamespaces = $derived(!!app.current?.namespaced && app.namespace === "");
   const curKindKey = $derived(app.current ? kindKey(app.current) : "");
   const isPod = $derived(curKindKey === "/Pod");
+  const isNode = $derived(curKindKey === "/Node");
   const isEvent = $derived(curKindKey === "/Event");
+  const isDisconnected = $derived(app.clusterStatus === "disconnected");
   const resScopeKey = $derived(app.current ? resourceKey(app.current) : "_");
 
   // Start a watch whenever the context, resource type, namespace or reconnect state changes.
@@ -140,25 +145,39 @@
     };
   });
 
-  // Poll live Pod metrics while on the Pod page.
+  // Poll live Pod or Node metrics while on the Pod or Node page.
   $effect(() => {
     const ctx = app.context;
     const ns = app.namespace;
     const podView = isPod;
-    if (!ctx || !podView) {
+    const nodeView = isNode;
+    if (!ctx || (!podView && !nodeView)) {
       podMetrics = {};
+      nodeMetrics = {};
+      nodeAlloc = {};
       metricsAvailable = false;
       return;
     }
     let cancelled = false;
     const pull = () => {
-      Kube.PodMetrics(ctx, ns)
-        .then((res) => {
-          if (cancelled) return;
-          metricsAvailable = !!res?.available;
-          podMetrics = (res?.metrics as Record<string, ContainerMetrics>) ?? {};
-        })
-        .catch(() => {});
+      if (podView) {
+        Kube.PodMetrics(ctx, ns)
+          .then((res) => {
+            if (cancelled) return;
+            metricsAvailable = !!res?.available;
+            podMetrics = (res?.metrics as Record<string, ContainerMetrics>) ?? {};
+          })
+          .catch(() => {});
+      } else {
+        Kube.NodeMetrics(ctx)
+          .then((res) => {
+            if (cancelled) return;
+            metricsAvailable = !!res?.available;
+            nodeMetrics = (res?.metrics as Record<string, ContainerMetrics>) ?? {};
+            nodeAlloc = (res?.allocatable as Record<string, ContainerMetrics>) ?? {};
+          })
+          .catch(() => {});
+      }
     };
     pull();
     const timer = setInterval(pull, 5000);
@@ -190,25 +209,37 @@
   }
 
   function podMeterFor(r: Row, kind: "cpu" | "memory"): ResourceMeter {
+    if (isNode) {
+      const u = nodeMetrics[r.name];
+      const alloc = nodeAlloc[r.name];
+      if (kind === "cpu") {
+        const lim = alloc && alloc.cpuMilli > 0 ? formatCPUMilli(alloc.cpuMilli) : undefined;
+        return buildResourceMeter("cpu", u ? u.cpuMilli : null, undefined, lim, metricsAvailable, isDisconnected);
+      }
+      const lim = alloc && alloc.memoryBytes > 0 ? String(alloc.memoryBytes) : undefined;
+      return buildResourceMeter("memory", u ? u.memoryBytes : null, undefined, lim, metricsAvailable, isDisconnected);
+    }
     const u = podUsageFor(r);
     const pr = r.podResources;
     if (kind === "cpu") {
-      return buildResourceMeter("cpu", u ? u.cpuMilli : null, pr?.cpuRequest, pr?.cpuLimit, metricsAvailable);
+      return buildResourceMeter("cpu", u ? u.cpuMilli : null, pr?.cpuRequest, pr?.cpuLimit, metricsAvailable, isDisconnected);
     }
-    return buildResourceMeter("memory", u ? u.memoryBytes : null, pr?.memoryRequest, pr?.memoryLimit, metricsAvailable);
+    return buildResourceMeter("memory", u ? u.memoryBytes : null, pr?.memoryRequest, pr?.memoryLimit, metricsAvailable, isDisconnected);
   }
 
   const maxMeterPx = $derived.by<{ cpu: number; memory: number }>(() => {
     version;
     podMetrics;
+    nodeMetrics;
     metricsAvailable;
+    isDisconnected;
     fontGen;
-    if (!isPod || !metricsAvailable) return { cpu: 0, memory: 0 };
+    if ((!isPod && !isNode) || !metricsAvailable || isDisconnected) return { cpu: 0, memory: 0 };
     const font = '12px "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const cpuTexts = new Set<string>();
     const memTexts = new Set<string>();
     for (const r of rows.values()) {
-      const u = podUsageFor(r);
+      const u = isNode ? nodeMetrics[r.name] : podUsageFor(r);
       cpuTexts.add(u ? formatCPUMilli(u.cpuMilli) : "—");
       memTexts.add(u ? formatMemoryBytes(u.memoryBytes) : "—");
     }
@@ -280,31 +311,32 @@
 
   const baseCols = $derived.by<DisplayCol[]>(() => {
     const out: DisplayCol[] = [];
-    const podUsageCols: DisplayCol[] = isPod
-      ? [
-          {
-            key: "cpu-usage",
-            id: "CPU Usage",
-            label: "CPU Usage",
-            defaultWidth: 168,
-            meter: "cpu",
-            get: (r) => podMeterFor(r, "cpu").plainText,
-          },
-          {
-            key: "memory-usage",
-            id: "Memory Usage",
-            label: "Memory Usage",
-            defaultWidth: 168,
-            meter: "memory",
-            get: (r) => podMeterFor(r, "memory").plainText,
-          },
-        ]
-      : [];
+    const podUsageCols: DisplayCol[] =
+      isPod || isNode
+        ? [
+            {
+              key: "cpu-usage",
+              id: "CPU Usage",
+              label: "CPU Usage",
+              defaultWidth: 168,
+              meter: "cpu",
+              get: (r) => podMeterFor(r, "cpu").plainText,
+            },
+            {
+              key: "memory-usage",
+              id: "Memory Usage",
+              label: "Memory Usage",
+              defaultWidth: 168,
+              meter: "memory",
+              get: (r) => podMeterFor(r, "memory").plainText,
+            },
+          ]
+        : [];
     let insertedUsage = false;
 
     columns.forEach((c, i) => {
       const lowerName = c.name.toLowerCase();
-      const isStatus = c.name === "Status" || c.name === "Phase";
+      const isStatus = c.name === "Status" || c.name === "Phase" || c.name === "Sync Status";
       const eventCol = isEvent
         ? lowerName === "type"
           ? "type"
@@ -567,8 +599,12 @@
         {/if}
       </div>
     </div>
+  {:else if meter.hasReqLimFallback}
+    <span class="cell-meter-plain">
+      {#if meter.reqPart}<span class="muted">Req</span> {meter.reqPart}{/if}{#if meter.reqPart && meter.limPart} <span class="muted">/</span> {/if}{#if meter.limPart}<span class="muted">Lim</span> {meter.limPart}{/if}
+    </span>
   {:else}
-    <span class="cell-meter-plain">{meter.plainText}</span>
+    <span class="cell-meter-plain" class:muted={meter.plainText === "N/A"}>{meter.plainText}</span>
   {/if}
 {/snippet}
 
@@ -687,8 +723,10 @@
                       ? eventReasonTone(v, eventTypeColIdx >= 0 ? (r.cells[eventTypeColIdx] ?? "") : "")
                       : ""}
                 {@const statusTone = c.status ? toneFor(v) : ""}
+                {@const boolLower = v.trim().toLowerCase()}
+                {@const boolTone = boolLower === "true" ? "ok" : boolLower === "false" ? "bad" : ""}
                 <td
-                  class={`${statusTone ? `tone-${statusTone}` : ""}${evTone ? ` tone-${evTone}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
+                  class={`${statusTone ? `tone-${statusTone}` : ""}${evTone ? ` tone-${evTone}` : ""}${!statusTone && !evTone && boolTone ? ` tone-${boolTone}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
                   class:name-col={isName}
                   class:event-reason-col={c.eventCol === "reason"}
                 >{v}</td>
@@ -700,7 +738,7 @@
       </tbody>
     </table>
     {#if loading}
-      <div class="table-loading"><p class="loading-state">Loading…</p></div>
+      <div class="table-loading"><MorphLoader label="Loading resources…" /></div>
     {:else if view.length === 0}
       <p class="empty">{filter ? "No matches" : hasError ? "Unable to load resources" : "No resources"}</p>
     {/if}
@@ -944,6 +982,10 @@
     font-variant-numeric: tabular-nums;
     color: var(--text);
     white-space: nowrap;
+  }
+  .cell-meter-plain.muted,
+  .cell-meter-plain .muted {
+    color: var(--muted);
   }
   .cell-meter-text {
     text-align: left;

@@ -44,6 +44,9 @@ const sections: { name: string; kinds: string[] }[] = [
       "networking.k8s.io/IngressClass",
       "networking.k8s.io/NetworkPolicy",
       "discovery.k8s.io/EndpointSlice",
+      "gateway.networking.k8s.io/GatewayClass",
+      "gateway.networking.k8s.io/Gateway",
+      "gateway.networking.k8s.io/HTTPRoute",
     ],
   },
   {

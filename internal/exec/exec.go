@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
@@ -39,13 +40,43 @@ type session struct {
 	stdin  *io.PipeWriter
 	sizes  chan remotecommand.TerminalSize
 	cancel context.CancelFunc
+	done   chan struct{}
 	once   sync.Once
 }
 
+const eofGraceTimeout = 300 * time.Millisecond
+
 func (s *session) close() {
 	s.once.Do(func() {
+		alreadyDone := s.done == nil
+		if !alreadyDone {
+			select {
+			case <-s.done:
+				alreadyDone = true
+			default:
+			}
+		}
+		if !alreadyDone {
+			// Send EOF (Ctrl-D) so interactive TTY shells exit cleanly instead of
+			// lingering in the container after the WebSocket/SPDY stream drops.
+			wrote := make(chan struct{})
+			go func() {
+				defer close(wrote)
+				_, _ = io.WriteString(s.stdin, "\x04")
+			}()
+			timer := time.NewTimer(eofGraceTimeout)
+			select {
+			case <-s.done:
+			case <-timer.C:
+			}
+			timer.Stop()
+			// Closing stdin unblocks the EOF writer if the pipe buffer was full.
+			_ = s.stdin.Close()
+			<-wrote
+		} else {
+			_ = s.stdin.Close()
+		}
 		s.cancel()
-		_ = s.stdin.Close()
 		close(s.sizes)
 	})
 }
@@ -154,7 +185,7 @@ func (s *Service) Start(contextName, namespace, pod, container string, command [
 
 	ctx, cancel := context.WithCancel(s.baseCtx)
 	pr, pw := io.Pipe()
-	ss := &session{stdin: pw, sizes: make(chan remotecommand.TerminalSize, 4), cancel: cancel}
+	ss := &session{stdin: pw, sizes: make(chan remotecommand.TerminalSize, 4), cancel: cancel, done: make(chan struct{})}
 	if cols > 0 && rows > 0 {
 		ss.sizes <- remotecommand.TerminalSize{Width: cols, Height: rows}
 	}
@@ -184,6 +215,7 @@ func (s *Service) Start(contextName, namespace, pod, container string, command [
 		}
 		s.emit(topic, ev)
 		_ = pr.Close()
+		close(ss.done)
 		s.mu.Lock()
 		if s.sessions[sessionID] == ss {
 			delete(s.sessions, sessionID)
