@@ -104,6 +104,13 @@ if [[ "$MODE" == "checksums-only" ]]; then
   exit 0
 fi
 
+# Avoid overflowing small RAM-backed /tmp tmpfs during parallel Go -race linking.
+if [[ -z "${TMPDIR:-}" ]]; then
+  mkdir -p "$ROOT/.tmp"
+  export TMPDIR="$ROOT/.tmp"
+  trap 'rm -rf "$ROOT/.tmp"' EXIT
+fi
+
 # 1. Validate & test (skipped only when --skip-tests is explicitly passed)
 if [[ "$MODE" == "all" || "$MODE" == "test-only" ]]; then
   require_cmd node
