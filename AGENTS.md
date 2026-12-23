@@ -99,6 +99,7 @@ flowchart LR
   - `Restart(contextName string, ref ResourceRef, namespace, name string) error`
   - `PodContainers(contextName, namespace, pod string) ([]ContainerInfo, error)`
   - `GetHelmRelease(contextName, namespace, name string) (HelmReleaseDetail, error)` — decodes `sh.helm.release.v1` Secrets into release metadata, user/merged values, rendered manifest, and revision history
+  - `HelmReleaseStatus(contextName, namespace, name string) (HelmResourceStatus, error)` — asynchronously compares desired manifest objects against live cluster state (`Synced` / `Desynced` + drift diffs)
   - `RollbackHelmRelease(contextName, namespace, name string, revision int) error` — reconciles target revision manifest via Server-Side Apply and records revision `v<N+1>`
   - `UpgradeHelmRelease(contextName, namespace, name, valuesYAML string) error` — re-renders embedded chart templates against edited values, reconciles resources via Server-Side Apply, and records revision `v<N+1>`
   - `UninstallHelmRelease(contextName, namespace, name string) error` — deletes managed manifest resources and release history Secrets

@@ -336,7 +336,7 @@
 
     columns.forEach((c, i) => {
       const lowerName = c.name.toLowerCase();
-      const isStatus = c.name === "Status" || c.name === "Phase";
+      const isStatus = c.name === "Status" || c.name === "Phase" || c.name === "Sync Status";
       const eventCol = isEvent
         ? lowerName === "type"
           ? "type"

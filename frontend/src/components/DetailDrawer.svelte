@@ -6,6 +6,7 @@
     type ContainerMetrics,
     type EventInfo,
     type HelmReleaseDetail,
+    type HelmResourceStatus,
     type Row,
     type ServiceSummary,
   } from "../lib/api";
@@ -52,6 +53,8 @@
   let tab = $state<"overview" | "yaml" | "manifest">("overview");
   let obj = $state<Record<string, any> | null>(null);
   let helmDetail = $state<HelmReleaseDetail | null>(null);
+  let helmStatus = $state<HelmResourceStatus | null>(null);
+  let helmStatusLoading = $state(false);
   let helmUserOnly = $state(false);
   let rollingBackRev = $state<number | null>(null);
   let syncingHelm = $state(false);
@@ -151,6 +154,19 @@
         yaml = hd.userValues ?? "";
         neatYaml = hd.mergedValues ?? "";
         if (!editing) draft = helmUserOnly ? yaml : neatYaml;
+        helmStatusLoading = true;
+        void Kube.HelmReleaseStatus(ctx, ns, name)
+          .then((st) => {
+            if (seq !== loadSeq) return;
+            helmStatus = st;
+          })
+          .catch(() => {
+            if (seq !== loadSeq) return;
+            helmStatus = null;
+          })
+          .finally(() => {
+            if (seq === loadSeq) helmStatusLoading = false;
+          });
         return;
       }
       const detail = await Kube.GetDetail(ctx, ref, ns, name);
@@ -221,6 +237,8 @@
       replicas = null;
       obj = null;
       helmDetail = null;
+      helmStatus = null;
+      helmStatusLoading = false;
       rollingBackRev = null;
       localOverviewScrollTop = 0;
       pendingScrollRestore = true;
@@ -707,6 +725,8 @@
       {#if isHelmRelease}
         <HelmReleaseOverview
           detail={helmDetail}
+          resourceStatus={helmStatus}
+          statusLoading={helmStatusLoading}
           {loading}
           releaseName={sel.name}
           {rollingBackRev}

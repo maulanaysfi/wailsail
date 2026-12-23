@@ -107,6 +107,14 @@ export function GetHelmRelease(contextName: string, $namespace: string, name: st
 }
 
 /**
+ * HelmReleaseStatus asynchronously compares a Helm release's desired manifest
+ * against live cluster objects and reports Synced / Desynced drift details.
+ */
+export function HelmReleaseStatus(contextName: string, $namespace: string, name: string): $CancellablePromise<$models.HelmResourceStatus> {
+    return $Call.ByID(3821637261, contextName, $namespace, name);
+}
+
+/**
  * Namespaces lists namespace names. When listing is forbidden it falls back
  * to the context's default namespace.
  */

@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +22,7 @@ type helmSummary struct {
 // helmTracker maintains lightweight revision summaries per secret and projects
 // the latest revision per (namespace, releaseName) into table rows.
 type helmTracker struct {
+	mu              sync.Mutex
 	byRelease       map[string]map[string]helmSummary // releaseKey -> secretKey -> summary
 	secretToRelease map[string]string                 // secretKey -> releaseKey
 }
@@ -44,6 +46,8 @@ func (h *helmTracker) putSecret(sec *corev1.Secret) (releaseKey string, ok bool)
 	row := helmReleaseRow(rel, sec.Namespace)
 	rKey := row.Key
 	sKey := sec.Namespace + "/" + sec.Name
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if prevKey, existed := h.secretToRelease[sKey]; existed && prevKey != rKey {
 		if revs := h.byRelease[prevKey]; revs != nil {
 			delete(revs, sKey)
@@ -60,8 +64,35 @@ func (h *helmTracker) putSecret(sec *corev1.Secret) (releaseKey string, ok bool)
 	return rKey, true
 }
 
+func (h *helmTracker) setSyncStatus(releaseKey string, rev int, status string) (Row, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	revs := h.byRelease[releaseKey]
+	if len(revs) == 0 {
+		return Row{}, false
+	}
+	bestKey := ""
+	var best helmSummary
+	for k, s := range revs {
+		if bestKey == "" || s.version > best.version {
+			bestKey = k
+			best = s
+		}
+	}
+	if best.version != rev || len(best.row.Cells) < 6 {
+		return Row{}, false
+	}
+	cells := append([]string(nil), best.row.Cells...)
+	cells[5] = status
+	best.row.Cells = cells
+	revs[bestKey] = best
+	return best.row, true
+}
+
 func (h *helmTracker) deleteSecret(sec *corev1.Secret) (releaseKey string, ok bool) {
 	sKey := sec.Namespace + "/" + sec.Name
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	rKey, exists := h.secretToRelease[sKey]
 	if !exists {
 		if name := sec.Labels["name"]; name != "" {
@@ -80,6 +111,12 @@ func (h *helmTracker) deleteSecret(sec *corev1.Secret) (releaseKey string, ok bo
 }
 
 func (h *helmTracker) latestRow(releaseKey string) (Row, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.latestRowLocked(releaseKey)
+}
+
+func (h *helmTracker) latestRowLocked(releaseKey string) (Row, bool) {
 	revs := h.byRelease[releaseKey]
 	if len(revs) == 0 {
 		return Row{}, false
@@ -96,9 +133,11 @@ func (h *helmTracker) latestRow(releaseKey string) (Row, bool) {
 }
 
 func (h *helmTracker) allLatestRows() []Row {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	rows := make([]Row, 0, len(h.byRelease))
 	for rKey := range h.byRelease {
-		if row, ok := h.latestRow(rKey); ok {
+		if row, ok := h.latestRowLocked(rKey); ok {
 			rows = append(rows, row)
 		}
 	}
@@ -125,6 +164,39 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 	if opts.labelSelector != "" {
 		labelSel = labelSel + "," + opts.labelSelector
 	}
+	syncSem := make(chan struct{}, 4)
+	scheduleSync := func(t *helmTracker, sec *corev1.Secret) {
+		raw := sec.Data["release"]
+		if len(raw) == 0 {
+			return
+		}
+		rel, err := decodeHelmReleaseData(raw)
+		if err != nil || rel.Name == "" {
+			return
+		}
+		ns := rel.Namespace
+		if ns == "" {
+			ns = sec.Namespace
+		}
+		rKey := ns + "/" + rel.Name
+		rev := rel.Version
+		manifest := rel.Manifest
+		go func() {
+			select {
+			case syncSem <- struct{}{}:
+				defer func() { <-syncSem }()
+			case <-ctx.Done():
+				return
+			}
+			st := computeHelmResourceStatus(ctx, c, ns, manifest)
+			if ctx.Err() != nil {
+				return
+			}
+			if row, ok := t.setSyncStatus(rKey, rev, st.SyncStatus); ok {
+				b.upsert(row)
+			}
+		}()
+	}
 
 	for ctx.Err() == nil {
 		if rv == "" {
@@ -143,12 +215,33 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 				continue
 			}
 			tracker = newHelmTracker()
+			latestByKey := map[string]*corev1.Secret{}
+			latestVer := map[string]int{}
 			for i := range list.Items {
-				tracker.putSecret(&list.Items[i])
+				sec := &list.Items[i]
+				rKey, ok := tracker.putSecret(sec)
+				if !ok {
+					continue
+				}
+				if row, exists := tracker.latestRow(rKey); exists && len(row.Cells) > 1 {
+					v := 0
+					for _, ch := range row.Cells[1] {
+						if ch >= '0' && ch <= '9' {
+							v = v*10 + int(ch-'0')
+						}
+					}
+					if prev, seen := latestVer[rKey]; !seen || v >= prev {
+						latestVer[rKey] = v
+						latestByKey[rKey] = sec
+					}
+				}
 			}
 			rv = list.ResourceVersion
 			b.doReset(helmColumns, tracker.allLatestRows())
 			resetBackoff()
+			for _, sec := range latestByKey {
+				scheduleSync(tracker, sec)
+			}
 		}
 
 		timeout := int64(300)
@@ -206,6 +299,7 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 				if relKey, ok := tracker.putSecret(sec); ok {
 					if row, exists := tracker.latestRow(relKey); exists {
 						b.upsert(row)
+						scheduleSync(tracker, sec)
 					}
 				}
 			case watch.Deleted:

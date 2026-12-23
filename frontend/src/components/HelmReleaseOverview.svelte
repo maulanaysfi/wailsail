@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { HelmReleaseDetail } from "../lib/api";
+  import type { HelmReleaseDetail, HelmResourceStatus } from "../lib/api";
   import { age, toneFor } from "../lib/format";
   import MorphLoader from "./MorphLoader.svelte";
   import { app } from "../lib/store.svelte";
 
   let {
     detail,
+    resourceStatus,
+    statusLoading,
     loading,
     releaseName,
     rollingBackRev,
@@ -16,6 +18,8 @@
     copyBtn,
   }: {
     detail: HelmReleaseDetail | null;
+    resourceStatus: HelmResourceStatus | null;
+    statusLoading: boolean;
     loading: boolean;
     releaseName: string;
     rollingBackRev: number | null;
@@ -100,9 +104,16 @@
         {syncing ? "Syncing…" : "Sync"}
       </button>
     </div>
-    {#if detail.resourceStatus && detail.resourceStatus.desired > 0}
-      {@const rs = detail.resourceStatus}
+    {#if statusLoading && !resourceStatus}
       <dl class="kv-grid">
+        <dt>Sync status</dt>
+        <dd class="muted">Checking…</dd>
+      </dl>
+    {:else if resourceStatus && resourceStatus.desired > 0}
+      {@const rs = resourceStatus}
+      <dl class="kv-grid">
+        <dt>Sync status</dt>
+        <dd class={`val-text tone-${toneFor(rs.syncStatus || "unknown")}`}>{rs.syncStatus || "Unknown"}</dd>
         <dt>Resources</dt>
         <dd class="mono val-text">
           <span class={rs.ready >= rs.desired ? "tone-ok" : "tone-warn"}>{rs.ready} / {rs.desired}</span>
@@ -111,7 +122,18 @@
           {#if rs.missing > 0}
             <span class="tone-bad"> · {rs.missing} missing</span>
           {/if}
+          {#if rs.drifted > 0}
+            <span class="tone-warn"> · {rs.drifted} drifted</span>
+          {/if}
         </dd>
+        {#if (rs.diffs?.length ?? 0) > 0}
+          <dt>Drift</dt>
+          <dd class="drift-list">
+            {#each rs.diffs as d, idx (idx)}
+              <div class="mono val-text tone-warn">{d}</div>
+            {/each}
+          </dd>
+        {/if}
       </dl>
     {:else}
       <p class="muted empty-inline">No manifest resources.</p>
@@ -224,5 +246,10 @@
     white-space: pre-wrap;
     word-break: break-word;
     line-height: 17px;
+  }
+  .drift-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 </style>

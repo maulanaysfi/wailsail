@@ -190,10 +190,13 @@ export interface HelmReleaseDetail {
  * HelmResourceStatus summarizes live cluster state vs desired manifest resources.
  */
 export interface HelmResourceStatus {
+    "syncStatus": string;
     "desired": number;
     "present": number;
     "ready": number;
     "missing": number;
+    "drifted": number;
+    "diffs"?: string[] | null;
 }
 
 /**

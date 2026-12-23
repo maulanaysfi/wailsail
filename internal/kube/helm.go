@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 )
 
@@ -47,10 +49,13 @@ type HelmRevisionInfo struct {
 
 // HelmResourceStatus summarizes live cluster state vs desired manifest resources.
 type HelmResourceStatus struct {
-	Desired int `json:"desired"`
-	Present int `json:"present"`
-	Ready   int `json:"ready"`
-	Missing int `json:"missing"`
+	SyncStatus string   `json:"syncStatus"`
+	Desired    int      `json:"desired"`
+	Present    int      `json:"present"`
+	Ready      int      `json:"ready"`
+	Missing    int      `json:"missing"`
+	Drifted    int      `json:"drifted"`
+	Diffs      []string `json:"diffs,omitempty"`
 }
 
 // HelmReleaseDetail bundles full inspection data for a selected Helm release.
@@ -136,6 +141,7 @@ var helmColumns = []Column{
 	{Name: "Status", Type: "string"},
 	{Name: "Chart", Type: "string"},
 	{Name: "App Version", Type: "string"},
+	{Name: "Sync Status", Type: "string"},
 }
 
 // decodeHelmReleaseData decodes a Helm release payload from Secret.Data["release"]
@@ -269,6 +275,7 @@ func helmReleaseRow(rel *helmRelease, fallbackNS string) Row {
 			rel.status(),
 			rel.chartFullName(),
 			rel.appVersion(),
+			"Checking…",
 		},
 	}
 }
@@ -380,44 +387,251 @@ func (s *Service) GetHelmRelease(contextName, namespace, name string) (HelmRelea
 		Notes:         notes,
 		UserValues:    userValues,
 		MergedValues:  mergedValues,
-		Manifest:       strings.TrimSpace(latest.Manifest),
-		History:        history,
-		ResourceStatus: s.computeHelmResourceStatus(c, namespace, latest.Manifest),
+		Manifest: strings.TrimSpace(latest.Manifest),
+		History:  history,
 	}, nil
 }
 
-func (s *Service) computeHelmResourceStatus(c *Clients, defaultNamespace, manifest string) HelmResourceStatus {
+// HelmReleaseStatus asynchronously compares a Helm release's desired manifest
+// against live cluster objects and reports Synced / Desynced drift details.
+func (s *Service) HelmReleaseStatus(contextName, namespace, name string) (HelmResourceStatus, error) {
+	c, err := s.mgr.For(contextName)
+	if err != nil {
+		return HelmResourceStatus{}, err
+	}
+	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	if err != nil {
+		return HelmResourceStatus{}, err
+	}
+	if len(records) == 0 {
+		return HelmResourceStatus{SyncStatus: "Unknown"}, fmt.Errorf("helm release %q not found in namespace %q", name, namespace)
+	}
+	latest := records[0].rel
+	return computeHelmResourceStatus(s.baseCtx, c, namespace, latest.Manifest), nil
+}
+
+func computeHelmResourceStatus(parentCtx context.Context, c *Clients, defaultNamespace, manifest string) HelmResourceStatus {
 	var st HelmResourceStatus
 	if strings.TrimSpace(manifest) == "" || c == nil || c.Dynamic == nil {
+		st.SyncStatus = "Unknown"
 		return st
 	}
 	objs, err := DecodeManifest(manifest)
 	if err != nil || len(objs) == 0 {
+		st.SyncStatus = "Unknown"
 		return st
 	}
 	st.Desired = len(objs)
-	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	ctx, cancel := context.WithTimeout(parentCtx, metaRequestTimeout)
 	defer cancel()
 
-	for _, obj := range objs {
-		ref, err := resolveObjectRef(c, obj, defaultNamespace)
-		if err != nil {
-			st.Missing++
-			continue
-		}
-		got, err := s.resourceClient(c, ref, obj.GetNamespace()).Get(ctx, obj.GetName(), metav1.GetOptions{})
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				st.Missing++
+	type itemResult struct {
+		present bool
+		ready   bool
+		missing bool
+		diffs   []string
+		err     bool
+	}
+	results := make([]itemResult, len(objs))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, obj := range objs {
+		wg.Add(1)
+		go func(idx int, desired *unstructured.Unstructured) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			ref, rerr := resolveObjectRef(c, desired, defaultNamespace)
+			if rerr != nil {
+				results[idx] = itemResult{missing: true, diffs: []string{fmt.Sprintf("%s/%s: resource type unavailable", desired.GetKind(), desired.GetName())}}
+				return
 			}
+			got, gerr := resourceClientFor(c, ref, desired.GetNamespace()).Get(ctx, desired.GetName(), metav1.GetOptions{})
+			if gerr != nil {
+				if apierrors.IsNotFound(gerr) {
+					results[idx] = itemResult{missing: true, diffs: []string{fmt.Sprintf("%s/%s: missing in cluster", desired.GetKind(), desired.GetName())}}
+				} else {
+					results[idx] = itemResult{err: true}
+				}
+				return
+			}
+			results[idx] = itemResult{
+				present: true,
+				ready:   isUnstructuredReady(got),
+				diffs:   diffHelmObject(desired, got),
+			}
+		}(i, obj)
+	}
+	wg.Wait()
+
+	hadErr := false
+	for _, r := range results {
+		if r.err {
+			hadErr = true
 			continue
 		}
-		st.Present++
-		if isUnstructuredReady(got) {
+		if r.missing {
+			st.Missing++
+			st.Diffs = append(st.Diffs, r.diffs...)
+			continue
+		}
+		if r.present {
+			st.Present++
+		}
+		if r.ready {
 			st.Ready++
 		}
+		if len(r.diffs) > 0 {
+			st.Drifted++
+			st.Diffs = append(st.Diffs, r.diffs...)
+		}
+	}
+	sort.Strings(st.Diffs)
+	switch {
+	case st.Missing > 0 || st.Drifted > 0:
+		st.SyncStatus = "Desynced"
+	case hadErr && st.Present == 0:
+		st.SyncStatus = "Unknown"
+	default:
+		st.SyncStatus = "Synced"
 	}
 	return st
+}
+
+func resourceClientFor(c *Clients, ref ResourceRef, namespace string) interface {
+	Get(context.Context, string, metav1.GetOptions, ...string) (*unstructured.Unstructured, error)
+} {
+	gvr := schema.GroupVersionResource{Group: ref.Group, Version: ref.Version, Resource: ref.Resource}
+	if ref.Namespaced {
+		return c.Dynamic.Resource(gvr).Namespace(namespace)
+	}
+	return c.Dynamic.Resource(gvr)
+}
+
+func diffHelmObject(desired, live *unstructured.Unstructured) []string {
+	if desired == nil || live == nil {
+		return nil
+	}
+	id := fmt.Sprintf("%s/%s", desired.GetKind(), desired.GetName())
+	var diffs []string
+	kind := desired.GetKind()
+
+	switch kind {
+	case "Deployment", "StatefulSet", "ReplicaSet":
+		dRep, found, _ := unstructured.NestedInt64(desired.Object, "spec", "replicas")
+		if !found {
+			dRep = 1
+		}
+		lRep, lFound, _ := unstructured.NestedInt64(live.Object, "spec", "replicas")
+		if !lFound {
+			lRep = 1
+		}
+		if dRep != lRep {
+			diffs = append(diffs, fmt.Sprintf("%s: replicas desired %d, live %d", id, dRep, lRep))
+		}
+	}
+
+	// Compare container & initContainer images for workload kinds.
+	if kind == "Deployment" || kind == "StatefulSet" || kind == "ReplicaSet" || kind == "DaemonSet" || kind == "Job" || kind == "CronJob" {
+		podPath := []string{"spec", "template", "spec"}
+		if kind == "CronJob" {
+			podPath = []string{"spec", "jobTemplate", "spec", "template", "spec"}
+		}
+		for _, field := range []string{"initContainers", "containers"} {
+			dImgs := containerImagesMap(desired.Object, append(append([]string(nil), podPath...), field)...)
+			lImgs := containerImagesMap(live.Object, append(append([]string(nil), podPath...), field)...)
+			for name, dImg := range dImgs {
+				if lImg, ok := lImgs[name]; !ok {
+					diffs = append(diffs, fmt.Sprintf("%s: container %s missing", id, name))
+				} else if lImg != dImg {
+					diffs = append(diffs, fmt.Sprintf("%s: container %s image desired %s, live %s", id, name, dImg, lImg))
+				}
+			}
+		}
+	}
+
+	if kind == "ConfigMap" || kind == "Secret" {
+		dData, _, _ := unstructured.NestedStringMap(desired.Object, "data")
+		lData, _, _ := unstructured.NestedStringMap(live.Object, "data")
+		var changedKeys []string
+		for k, dv := range dData {
+			if lv, ok := lData[k]; !ok || lv != dv {
+				changedKeys = append(changedKeys, k)
+			}
+		}
+		if len(changedKeys) > 0 {
+			sort.Strings(changedKeys)
+			diffs = append(diffs, fmt.Sprintf("%s: data drift in %s", id, strings.Join(changedKeys, ", ")))
+		}
+	}
+
+	if kind == "Service" {
+		if dType, ok, _ := unstructured.NestedString(desired.Object, "spec", "type"); ok && dType != "" {
+			lType, _, _ := unstructured.NestedString(live.Object, "spec", "type")
+			if lType == "" {
+				lType = "ClusterIP"
+			}
+			if dType != lType {
+				diffs = append(diffs, fmt.Sprintf("%s: type desired %s, live %s", id, dType, lType))
+			}
+		}
+		dPorts := servicePortsKey(desired.Object)
+		lPorts := servicePortsKey(live.Object)
+		if dPorts != "" && dPorts != lPorts {
+			diffs = append(diffs, fmt.Sprintf("%s: ports desired [%s], live [%s]", id, dPorts, lPorts))
+		}
+	}
+
+	return diffs
+}
+
+func containerImagesMap(obj map[string]any, path ...string) map[string]string {
+	list, _, _ := unstructured.NestedSlice(obj, path...)
+	if len(list) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		img, _ := m["image"].(string)
+		if name != "" && img != "" {
+			out[name] = img
+		}
+	}
+	return out
+}
+
+func servicePortsKey(obj map[string]any) string {
+	ports, _, _ := unstructured.NestedSlice(obj, "spec", "ports")
+	if len(ports) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		m, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		port := fmt.Sprint(m["port"])
+		proto, _ := m["protocol"].(string)
+		if proto == "" {
+			proto = "TCP"
+		}
+		target := ""
+		if tp, ok := m["targetPort"]; ok && tp != nil {
+			target = fmt.Sprint(tp)
+		} else {
+			target = port
+		}
+		parts = append(parts, fmt.Sprintf("%s->%s/%s", port, target, proto))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
 }
 
 func isUnstructuredReady(obj *unstructured.Unstructured) bool {
