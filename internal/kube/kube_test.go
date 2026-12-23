@@ -659,3 +659,30 @@ func TestMatchServicesForPod(t *testing.T) {
 		t.Fatalf("unexpected matching services: %+v", got)
 	}
 }
+
+func TestParseTableHTTPRouteConditions(t *testing.T) {
+	raw := []byte(`{
+		"kind":"Table","apiVersion":"meta.k8s.io/v1","metadata":{"resourceVersion":"9"},
+		"columnDefinitions":[{"name":"Name","type":"string"}],
+		"rows":[{
+			"cells":["app-route"],
+			"object":{
+				"apiVersion":"gateway.networking.k8s.io/v1","kind":"HTTPRoute",
+				"metadata":{"name":"app-route","namespace":"prod","uid":"u1"},
+				"status":{"parents":[
+					{"conditions":[{"type":"Accepted","status":"True"},{"type":"ResolvedRefs","status":"False"}]}
+				]}
+			}
+		}]
+	}`)
+	res, err := parseTable(raw, nil)
+	if err != nil {
+		t.Fatalf("parseTable: %v", err)
+	}
+	if len(res.Columns) != 3 || res.Columns[1].Name != "Accepted" || res.Columns[2].Name != "Resolved" {
+		t.Fatalf("unexpected columns: %+v", res.Columns)
+	}
+	if res.Rows[0].Cells[1] != "true" || res.Rows[0].Cells[2] != "false" {
+		t.Fatalf("unexpected cells: %+v", res.Rows[0].Cells)
+	}
+}

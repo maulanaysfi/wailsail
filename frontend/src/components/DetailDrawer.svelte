@@ -608,21 +608,6 @@
     {#if canRestart}
       <button onclick={restart} title={`Restart (${sel.type.kind} ${sel.name})`}>Restart</button>
     {/if}
-    {#if isNode}
-      <button
-        onclick={() => void app.cordonNode(sel.name, !isNodeCordoned).then((ok) => { if (ok) void load(); })}
-        title={`${isNodeCordoned ? "Uncordon" : "Cordon"} node ${sel.name}`}
-      >
-        {isNodeCordoned ? "Uncordon" : "Cordon"}
-      </button>
-      <button
-        class="danger"
-        onclick={() => (app.drainNodeName = sel.name)}
-        title={`Drain node ${sel.name}`}
-      >
-        Drain
-      </button>
-    {/if}
     <span class="grow"></span>
     {#if editing}
       <button onclick={cancelEdit} disabled={saving} title="Cancel YAML edits">Cancel</button>
@@ -646,6 +631,24 @@
           aria-label="Aggregated logs"
         >
           <Icon name="logs" />
+        </button>
+      {/if}
+      {#if isNode}
+        <button
+          class="icon"
+          onclick={() => void app.cordonNode(sel.name, !isNodeCordoned).then((ok) => { if (ok) void load(); })}
+          title={`${isNodeCordoned ? "Uncordon" : "Cordon"} node ${sel.name}`}
+          aria-label={isNodeCordoned ? "Uncordon node" : "Cordon node"}
+        >
+          <Icon name={isNodeCordoned ? "uncordon" : "cordon"} />
+        </button>
+        <button
+          class="icon danger"
+          onclick={() => (app.drainNodeName = sel.name)}
+          title={`Drain node ${sel.name}`}
+          aria-label="Drain node"
+        >
+          <Icon name="drain" />
         </button>
       {/if}
       <button class="icon" onclick={load} disabled={loading} title={`Refresh (${sel.type.kind} ${sel.name})`} aria-label="Refresh">

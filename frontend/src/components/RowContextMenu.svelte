@@ -72,13 +72,13 @@
       items.push({
         id: "cordon",
         label: cordoned ? "Uncordon" : "Cordon",
-        icon: "restart",
+        icon: cordoned ? "uncordon" : "cordon",
         run: () => void app.cordonNode(r.name, !cordoned),
       });
       items.push({
         id: "drain",
         label: "Drain",
-        icon: "delete",
+        icon: "drain",
         danger: true,
         run: () => (app.drainNodeName = r.name),
       });

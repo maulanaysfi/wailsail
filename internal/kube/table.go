@@ -96,7 +96,8 @@ type tableResult struct {
 	ResourceVersion string
 	Continue        string
 	// colIndex maps kept columns to their index in the server cells.
-	colIndex []int
+	colIndex    []int
+	isHTTPRoute bool
 }
 
 // AcceptTable asks the API server for server-side printed tables, falling
@@ -129,10 +130,18 @@ func cellString(v any) string {
 	}
 }
 
+type httpRouteParentStatus struct {
+	Conditions []struct {
+		Type   string `json:"type"`
+		Status string `json:"status"`
+	} `json:"conditions"`
+}
+
 type objectMeta struct {
-	Kind     string            `json:"kind"`
-	Metadata metav1.ObjectMeta `json:"metadata"`
-	Spec     struct {
+	APIVersion string            `json:"apiVersion"`
+	Kind       string            `json:"kind"`
+	Metadata   metav1.ObjectMeta `json:"metadata"`
+	Spec       struct {
 		Containers []struct {
 			Name      string `json:"name"`
 			Resources struct {
@@ -141,6 +150,32 @@ type objectMeta struct {
 			} `json:"resources"`
 		} `json:"containers"`
 	} `json:"spec"`
+	Status struct {
+		Parents []httpRouteParentStatus `json:"parents"`
+	} `json:"status"`
+}
+
+func httpRouteConditionBool(parents []httpRouteParentStatus, condType string) string {
+	seen := false
+	allTrue := true
+	for _, p := range parents {
+		for _, c := range p.Conditions {
+			if c.Type != condType {
+				continue
+			}
+			seen = true
+			if !strings.EqualFold(c.Status, "True") {
+				allTrue = false
+			}
+		}
+	}
+	if !seen {
+		return ""
+	}
+	if allTrue {
+		return "true"
+	}
+	return "false"
 }
 
 // rowFromMeta builds identity fields from an object's metadata.
@@ -195,11 +230,18 @@ func parseTable(raw []byte, prev *tableResult) (*tableResult, error) {
 	} else if prev != nil {
 		res.Columns = prev.Columns
 		res.colIndex = prev.colIndex
+		res.isHTTPRoute = prev.isHTTPRoute
 	}
-	for _, tr := range t.Rows {
+	rawMeta := make([]objectMeta, len(t.Rows))
+	hasHTTPRoute := res.isHTTPRoute
+	for idx, tr := range t.Rows {
 		var om objectMeta
 		if len(tr.Object.Raw) > 0 {
 			_ = json.Unmarshal(tr.Object.Raw, &om)
+		}
+		rawMeta[idx] = om
+		if om.Kind == "HTTPRoute" && strings.HasPrefix(om.APIVersion, "gateway.networking.k8s.io/") {
+			hasHTTPRoute = true
 		}
 		row := rowFromMeta(om.Metadata)
 		if len(om.Spec.Containers) > 0 {
@@ -226,6 +268,33 @@ func parseTable(raw []byte, prev *tableResult) (*tableResult, error) {
 			row.Key = row.key()
 		}
 		res.Rows = append(res.Rows, row)
+	}
+	if hasHTTPRoute {
+		res.isHTTPRoute = true
+		accIdx, resIdx := -1, -1
+		for i, c := range res.Columns {
+			switch strings.ToLower(c.Name) {
+			case "accepted":
+				accIdx = i
+			case "resolved":
+				resIdx = i
+			}
+		}
+		if accIdx == -1 {
+			accIdx = len(res.Columns)
+			res.Columns = append(res.Columns, Column{Name: "Accepted", Type: "boolean"})
+		}
+		if resIdx == -1 {
+			resIdx = len(res.Columns)
+			res.Columns = append(res.Columns, Column{Name: "Resolved", Type: "boolean"})
+		}
+		for i := range res.Rows {
+			for len(res.Rows[i].Cells) < len(res.Columns) {
+				res.Rows[i].Cells = append(res.Rows[i].Cells, "")
+			}
+			res.Rows[i].Cells[accIdx] = httpRouteConditionBool(rawMeta[i].Status.Parents, "Accepted")
+			res.Rows[i].Cells[resIdx] = httpRouteConditionBool(rawMeta[i].Status.Parents, "ResolvedRefs")
+		}
 	}
 	return res, nil
 }

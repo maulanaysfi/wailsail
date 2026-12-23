@@ -723,8 +723,10 @@
                       ? eventReasonTone(v, eventTypeColIdx >= 0 ? (r.cells[eventTypeColIdx] ?? "") : "")
                       : ""}
                 {@const statusTone = c.status ? toneFor(v) : ""}
+                {@const boolLower = v.trim().toLowerCase()}
+                {@const boolTone = boolLower === "true" ? "ok" : boolLower === "false" ? "bad" : ""}
                 <td
-                  class={`${statusTone ? `tone-${statusTone}` : ""}${evTone ? ` tone-${evTone}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
+                  class={`${statusTone ? `tone-${statusTone}` : ""}${evTone ? ` tone-${evTone}` : ""}${!statusTone && !evTone && boolTone ? ` tone-${boolTone}` : ""}${isYellow ? " tone-warn" : ""}`.trim()}
                   class:name-col={isName}
                   class:event-reason-col={c.eventCol === "reason"}
                 >{v}</td>
