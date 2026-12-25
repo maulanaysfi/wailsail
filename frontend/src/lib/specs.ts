@@ -239,7 +239,7 @@ function appendPodTemplateSpecRows(b: ReturnType<typeof createKvBuilder>, podSpe
     podSpec.hostIPC ? "hostIPC" : "",
   ].filter(Boolean);
   if (hostFlags.length) {
-    add("Host access", hostFlags.join(", "), { tone: "warn", mono: true });
+    add("Host access", hostFlags.join("\n"), { tone: "warn", mono: true });
   }
   add("Security context", formatPodSecurityContext(podSpec.securityContext), { mono: true });
   if (Array.isArray(podSpec.imagePullSecrets) && podSpec.imagePullSecrets.length) {
@@ -254,19 +254,19 @@ function appendPodTemplateSpecRows(b: ReturnType<typeof createKvBuilder>, podSpe
     b.addList("Node selector", pairs, { mono: true, copy: true });
   }
   if (Array.isArray(podSpec.tolerations) && podSpec.tolerations.length) {
-    b.addList("Tolerations", podSpec.tolerations.map(formatToleration), { mono: true, separator: "; " });
+    b.addList("Tolerations", podSpec.tolerations.map(formatToleration), { mono: true, separator: "\n" });
   }
   const aff = formatAffinity(podSpec.affinity);
   if (aff.length) {
-    b.addList("Affinity", aff, { mono: true, separator: "; " });
+    b.addList("Affinity", aff, { mono: true, separator: "\n" });
   }
   const spread = formatTopologySpread(podSpec.topologySpreadConstraints);
   if (spread.length) {
-    b.addList("Topology spread", spread, { mono: true, separator: "; " });
+    b.addList("Topology spread", spread, { mono: true, separator: "\n" });
   }
   const vols = formatVolumes(podSpec.volumes);
   if (vols.length) {
-    b.addList("Volumes", vols, { mono: true, separator: ", " });
+    b.addList("Volumes", vols, { mono: true, separator: "\n" });
   }
 }
 
@@ -344,13 +344,13 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
     add("Type", spec.type);
     add("Cluster IP", spec.clusterIP, { mono: true, copy: true });
     if (Array.isArray(spec.externalIPs) && spec.externalIPs.length) {
-      add("External IPs", spec.externalIPs.join(", "), { mono: true, copy: true });
+      add("External IPs", spec.externalIPs.join("\n"), { mono: true, copy: true });
     }
     const lbIng = status.loadBalancer?.ingress;
     if (Array.isArray(lbIng) && lbIng.length) {
       add(
         "LoadBalancer ingress",
-        lbIng.map((i: any) => i.ip || i.hostname).filter(Boolean).join(", "),
+        lbIng.map((i: any) => i.ip || i.hostname).filter(Boolean).join("\n"),
         { mono: true, copy: true },
       );
     }
@@ -361,7 +361,7 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
         "Ports",
         spec.ports
           .map((p: any) => `${p.name ? p.name + ":" : ""}${p.port}${p.nodePort ? ":" + p.nodePort : ""} -> ${p.targetPort ?? p.port}/${p.protocol ?? "TCP"}`)
-          .join(", "),
+          .join("\n"),
         { mono: true },
       );
     }
@@ -405,7 +405,7 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
   } else if (kind === "PersistentVolumeClaim" || kind === "PersistentVolume") {
     add("Phase", status.phase, { tone: toneFor(status.phase ?? "") });
     add("Storage class", spec.storageClassName, { mono: true, copy: true });
-    if (Array.isArray(spec.accessModes)) add("Access modes", spec.accessModes.join(", "));
+    if (Array.isArray(spec.accessModes)) add("Access modes", spec.accessModes.join("\n"));
     add("Capacity", status.capacity?.storage ?? spec.capacity?.storage ?? spec.resources?.requests?.storage, { mono: true });
     add("Volume name", spec.volumeName, { mono: true, copy: true });
     add("Volume mode", spec.volumeMode);
@@ -420,7 +420,7 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
     if (Array.isArray(status.addresses)) {
       add(
         "Addresses",
-        status.addresses.map((a: any) => `${a.type}=${a.address}`).join(", "),
+        status.addresses.map((a: any) => `${a.type}=${a.address}`).join("\n"),
         { mono: true, copy: true },
       );
     }
@@ -518,6 +518,7 @@ export interface HttpRouteField {
   value?: string;
   mono?: boolean;
   tone?: string;
+  listItem?: boolean;
   children?: HttpRouteField[];
 }
 
@@ -542,10 +543,11 @@ export interface HttpRouteResolvedService {
   weight: string;
 }
 
-function buildGenericRouteFields(obj: Record<string, unknown>): HttpRouteField[] {
+function buildGenericRouteFields(obj: Record<string, unknown>, depth = 0): HttpRouteField[] {
+  if (depth > 8) return [];
   const fields: HttpRouteField[] = [];
   for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined || v === null || v === "") continue;
+    if (v === undefined || v === null || v === "" || k === "openAPIV3Schema") continue;
     if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
       fields.push({
         key: k,
@@ -556,29 +558,138 @@ function buildGenericRouteFields(obj: Record<string, unknown>): HttpRouteField[]
     } else if (Array.isArray(v)) {
       if (v.length === 0) continue;
       const children: HttpRouteField[] = v
-        .map((item, idx): HttpRouteField | null => {
+        .map((item): HttpRouteField | null => {
           if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
-            return { key: `#${idx + 1}`, value: String(item), mono: true };
+            return { key: "", value: String(item), mono: true, listItem: true };
           }
           if (isPlainObject(item)) {
-            const label =
-              typeof item.name === "string" && item.name
-                ? item.name
-                : typeof item.type === "string" && item.type
-                  ? item.type
-                  : `#${idx + 1}`;
-            return { key: label, children: buildGenericRouteFields(item) };
+            const sub = buildGenericRouteFields(item, depth + 1);
+            if (sub.length === 0) return null;
+            return { key: "", children: sub, listItem: true };
           }
           return null;
         })
         .filter((x): x is HttpRouteField => x !== null);
       if (children.length) fields.push({ key: k, children });
     } else if (isPlainObject(v)) {
-      const children = buildGenericRouteFields(v);
+      const children = buildGenericRouteFields(v, depth + 1);
       if (children.length) fields.push({ key: k, children });
     }
   }
   return fields;
+}
+
+const SKIP_OBJECT_TOP_KEYS = new Set(["apiVersion", "kind", "metadata", "data", "binaryData", "stringData"]);
+
+function entryLabelForObject(item: Record<string, unknown>, idx: number): string {
+  for (const k of ["name", "hostname", "host", "type", "address", "ip", "cidr", "sectionName"]) {
+    if (typeof item[k] === "string" && item[k]) return String(item[k]);
+  }
+  if (isPlainObject(item.parentRef) && typeof item.parentRef.name === "string" && item.parentRef.name) {
+    return item.parentRef.name;
+  }
+  if (typeof item.controllerName === "string" && item.controllerName) return item.controllerName;
+  return `Item ${idx + 1}`;
+}
+
+/** Build YAML-like indented sections for any Kubernetes object (`spec`, `status`, etc.). */
+export function buildGenericObjectSections(obj: Record<string, any> | null): HttpRouteSection[] {
+  if (!obj) return [];
+  const sections: HttpRouteSection[] = [];
+
+  const addContainerSection = (prefix: string, container: Record<string, unknown>) => {
+    const scalarFields: HttpRouteField[] = [];
+    for (const [k, v] of Object.entries(container)) {
+      if (v === undefined || v === null || v === "" || k === "openAPIV3Schema" || k === "conditions") continue;
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        scalarFields.push({
+          key: k,
+          value: String(v),
+          mono: true,
+          tone: k === "status" ? toneFor(String(v)) : undefined,
+        });
+      } else if (Array.isArray(v)) {
+        if (v.length === 0) continue;
+        const entries: HttpRouteEntry[] = [];
+        v.forEach((item, idx) => {
+          if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+            entries.push({ id: `${prefix}-${k}-${idx}`, name: String(item), fields: [] });
+          } else if (isPlainObject(item)) {
+            entries.push({
+              id: `${prefix}-${k}-${idx}`,
+              name: entryLabelForObject(item, idx),
+              fields: buildGenericRouteFields(item),
+            });
+          }
+        });
+        if (entries.length) {
+          const titleBase = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+          const title = prefix === "spec"
+            ? titleBase.charAt(0).toUpperCase() + titleBase.slice(1).toLowerCase()
+            : `${prefix.charAt(0).toUpperCase() + prefix.slice(1)} / ${titleBase.charAt(0).toUpperCase() + titleBase.slice(1).toLowerCase()}`;
+          sections.push({ id: `${prefix}-${k}`, title, entries });
+        }
+      } else if (isPlainObject(v)) {
+        const fields = buildGenericRouteFields(v);
+        if (fields.length === 0) continue;
+        const titleBase = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+        const title = prefix === "spec"
+          ? titleBase.charAt(0).toUpperCase() + titleBase.slice(1).toLowerCase()
+          : `${prefix.charAt(0).toUpperCase() + prefix.slice(1)} / ${titleBase.charAt(0).toUpperCase() + titleBase.slice(1).toLowerCase()}`;
+        sections.push({
+          id: `${prefix}-${k}`,
+          title,
+          entries: [{ id: `${prefix}-${k}-0`, name: entryLabelForObject(v, 0), fields }],
+        });
+      }
+    }
+    if (scalarFields.length > 0) {
+      sections.unshift({
+        id: `${prefix}-scalars`,
+        title: prefix.charAt(0).toUpperCase() + prefix.slice(1),
+        entries: scalarFields.map((f, i) => ({
+          id: `${prefix}-sc-${i}`,
+          name: `${f.key}: ${f.value}`,
+          fields: [],
+        })),
+      });
+    }
+  };
+
+  if (isPlainObject(obj.spec)) addContainerSection("spec", obj.spec);
+  if (isPlainObject(obj.status)) addContainerSection("status", obj.status);
+
+  // Top-level custom sections (e.g. CiliumClusterwideNetworkPolicy `specs`).
+  for (const [k, v] of Object.entries(obj)) {
+    if (SKIP_OBJECT_TOP_KEYS.has(k) || k === "spec" || k === "status" || v === null || v === undefined) continue;
+    if (Array.isArray(v) && v.length > 0) {
+      const entries: HttpRouteEntry[] = [];
+      v.forEach((item, idx) => {
+        if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+          entries.push({ id: `top-${k}-${idx}`, name: String(item), fields: [] });
+        } else if (isPlainObject(item)) {
+          entries.push({
+            id: `top-${k}-${idx}`,
+            name: entryLabelForObject(item, idx),
+            fields: buildGenericRouteFields(item),
+          });
+        }
+      });
+      if (entries.length) {
+        sections.push({ id: `top-${k}`, title: k.charAt(0).toUpperCase() + k.slice(1), entries });
+      }
+    } else if (isPlainObject(v)) {
+      const fields = buildGenericRouteFields(v);
+      if (fields.length) {
+        sections.push({
+          id: `top-${k}`,
+          title: k.charAt(0).toUpperCase() + k.slice(1),
+          entries: [{ id: `top-${k}-0`, name: entryLabelForObject(v, 0), fields }],
+        });
+      }
+    }
+  }
+  return sections;
 }
 
 /** Build YAML-like indented sections for HTTPRoute `spec` and `status` without `-` markers. */

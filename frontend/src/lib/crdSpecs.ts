@@ -205,7 +205,7 @@ export function createKvBuilder(): KvBuilder {
   const addList: KvBuilder["addList"] = (label, items, opts) => {
     const clean = items.filter((s) => s !== "");
     if (clean.length === 0) return;
-    const sep = opts?.separator ?? ", ";
+    const sep = opts?.separator ?? "\n";
     if (clean.length <= MAX_CRD_ITEMS) {
       add(label, clean.join(sep), { mono: opts?.mono, copy: opts?.copy });
       return;

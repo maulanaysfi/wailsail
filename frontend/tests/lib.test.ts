@@ -33,6 +33,7 @@ import {
 import {
   buildContainersList,
   buildControlledPodsPlan,
+  buildGenericObjectSections,
   buildHttpRouteSections,
   buildIngressSections,
   buildSelectorEntries,
@@ -218,14 +219,14 @@ test("specs helpers extract Service, Deployment, and Pod container summaries", (
   assert.equal(byLabel.get("Paused")?.value, "Yes");
   assert.equal(byLabel.get("Progress deadline")?.value, "600s");
   assert.equal(byLabel.get("Service account")?.value, "web-sa");
-  assert.equal(byLabel.get("Node selector")?.value, "disktype=ssd, zone=us-east-1a");
+  assert.equal(byLabel.get("Node selector")?.value, "disktype=ssd\nzone=us-east-1a");
   assert.match(byLabel.get("Tolerations")?.value ?? "", /dedicated=web:NoSchedule/);
   assert.match(byLabel.get("Tolerations")?.value ?? "", /300s/);
   assert.match(byLabel.get("Affinity")?.value ?? "", /node required: arch In \(amd64\)/);
   assert.match(byLabel.get("Affinity")?.value ?? "", /anti-pod preferred\(100\)/);
   assert.match(byLabel.get("Topology spread")?.value ?? "", /maxSkew=1 topology\.kubernetes\.io\/zone/);
   assert.equal(byLabel.get("Security context")?.value, "runAsNonRoot=true, fsGroup=1000, seccomp=RuntimeDefault");
-  assert.equal(byLabel.get("Volumes")?.value, "cfg (cm:app-cfg), tmp (emptyDir)");
+  assert.equal(byLabel.get("Volumes")?.value, "cfg (cm:app-cfg)\ntmp (emptyDir)");
   assert.equal(byLabel.get("Host access")?.tone, "warn");
 });
 
@@ -717,6 +718,25 @@ test("buildHttpRouteSections and extractHttpRouteResolvedServices parse HTTPRout
   );
   assert.equal(sections[0].entries[0].name, "edge-gw");
   assert.ok(sections[0].entries[0].fields.some((f) => f.key === "sectionName" && f.value === "https"));
+  // Array list items use inline `-` marker (listItem: true) rather than `#1`.
+  const rulesBackend = sections[2].entries[0].fields.find((f) => f.key === "backendRefs");
+  assert.ok(rulesBackend?.children?.[0]?.listItem);
+  assert.equal(rulesBackend?.children?.[0]?.key, "");
+
+  const gwSections = buildGenericObjectSections({
+    spec: {
+      gatewayClassName: "cilium",
+      listeners: [{ name: "https", port: 443, protocol: "HTTPS" }],
+    },
+    status: {
+      addresses: [{ type: "IPAddress", value: "10.0.0.5" }],
+    },
+  });
+  assert.deepEqual(
+    gwSections.map((s) => s.title),
+    ["Spec", "Listeners", "Status / Addresses"],
+  );
+  assert.equal(gwSections[1].entries[0].name, "https");
 
   const svcs = extractHttpRouteResolvedServices(route, "prod");
   assert.equal(svcs.length, 2);
