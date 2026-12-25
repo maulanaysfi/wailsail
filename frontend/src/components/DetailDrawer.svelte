@@ -918,28 +918,6 @@
           <section class="section">
             <h4>Specification &amp; status</h4>
             <HttpRouteSpec sections={httpRouteSections} resetKey={selResetKey} />
-            {#if selectorGroups.length > 0}
-              <dl class="kv-grid tree-selectors">
-                {#each selectorGroups as sg (sg.label)}
-                  {@const ek = `sel:${sg.label}`}
-                  {@const open = !!expandedMeta[ek]}
-                  {@const shownChips = sg.chips.length > 5 && !open ? sg.chips.slice(0, 5) : sg.chips}
-                  <dt>{sg.label}</dt>
-                  <dd class="chips">
-                    {#each shownChips as chip, ci (`${chip.key ?? ""}:${chip.value}:${ci}`)}
-                      <span class="chip mono val-text">{#if chip.key}<span class="chip-k">{chip.key}=</span>{/if}{chip.value}</span>
-                    {/each}
-                    {#if sg.chips.length > 5}
-                      <button
-                        class="ellipsis-btn"
-                        onclick={() => toggleExpand(ek)}
-                        title={open ? `Collapse ${sg.label}` : `Show all ${sg.chips.length} selector items`}
-                      >{open ? "(less)" : `(+${sg.chips.length - 5} more)`}</button>
-                    {/if}
-                  </dd>
-                {/each}
-              </dl>
-            {/if}
           </section>
         {:else if specRows.length > 0 || selectorGroups.length > 0 || serviceFqdn}
           <section class="section">
@@ -1491,9 +1469,6 @@
     outline: 1px solid var(--accent);
     outline-offset: 2px;
     border-radius: var(--radius);
-  }
-  .tree-selectors {
-    margin-top: var(--space-3);
   }
   .chip {
     display: inline-block;

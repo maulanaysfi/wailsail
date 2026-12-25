@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **DetailDrawer Label Copy Buttons & 3-Line Collapse (`DetailDrawer.svelte`)**: Added a copy icon button inside every label chip (copying `key=value`) and capped label chips to 3 lines with a `Show more` / `Show less` toggle when overflowing.
 
+### Fixed
+- **Duplicate Selectors on Tree-Rendered Objects (`DetailDrawer.svelte`)**: Removed the duplicate selector chip grid below `HttpRouteSpec` so `NetworkPolicy` and other tree-rendered objects show selectors only once in the YAML-like tree.
+
 ### Changed
 - **YAML-Like Spec Tree for All CRDs & Newline List Values (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Extended the indented spec & status tree (`buildGenericObjectSections`) to all non-curated objects and CRDs (such as `Gateway`, `GatewayClass`, `Cilium*`, etc.), rendered array list items with an inline `-` prefix (no `#1` newline header), and switched comma-separated array lists in curated summary rows to one item per line (`\n`).
 
