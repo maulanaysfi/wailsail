@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Duplicate Selectors on Tree-Rendered Objects (`DetailDrawer.svelte`)**: Removed the duplicate selector chip grid below `HttpRouteSpec` so `NetworkPolicy` and other tree-rendered objects show selectors only once in the YAML-like tree.
 
 ### Changed
-- **Sidebar Native Resource Grouping (`resources.ts`)**: Placed `CSIDriver`, `CSINode`, and `CSIStorageCapacity` under `Storage`, `CertificateSigningRequest` under `Access`, and grouped all remaining native Kubernetes API kinds (e.g. `ControllerRevision`, `Lease`, `RuntimeClass`, `FlowSchema`, `PriorityLevelConfiguration`) under a collapsed-by-default `System` section.
+- **Sidebar Native Resource Grouping (`resources.ts`)**: Placed `CSIDriver`, `CSINode`, and `CSIStorageCapacity` under `Storage`, `CertificateSigningRequest` under `Access`, and grouped `APIService`, `ValidatingWebhookConfiguration`, `MutatingWebhookConfiguration`, and all remaining native Kubernetes API kinds (e.g. `ControllerRevision`, `Lease`, `RuntimeClass`, `FlowSchema`, `PriorityLevelConfiguration`) under a collapsed-by-default `System` section.
 - **YAML-Like Spec Tree for All CRDs & Newline List Values (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Extended the indented spec & status tree (`buildGenericObjectSections`) to all non-curated objects and CRDs (such as `Gateway`, `GatewayClass`, `Cilium*`, etc.), rendered array list items with an inline `-` prefix (no `#1` newline header), and switched comma-separated array lists in curated summary rows to one item per line (`\n`).
 
 ### Fixed

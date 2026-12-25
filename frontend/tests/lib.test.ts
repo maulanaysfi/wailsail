@@ -771,6 +771,9 @@ test("groupResources puts CSI* in Storage, CSR in Access, and remaining native k
     { group: "apps", version: "v1", resource: "controllerrevisions", kind: "ControllerRevision", namespaced: true },
     { group: "coordination.k8s.io", version: "v1", resource: "leases", kind: "Lease", namespaced: true },
     { group: "node.k8s.io", version: "v1", resource: "runtimeclasses", kind: "RuntimeClass", namespaced: false },
+    { group: "apiregistration.k8s.io", version: "v1", resource: "apiservices", kind: "APIService", namespaced: false },
+    { group: "admissionregistration.k8s.io", version: "v1", resource: "validatingwebhookconfigurations", kind: "ValidatingWebhookConfiguration", namespaced: false },
+    { group: "admissionregistration.k8s.io", version: "v1", resource: "mutatingwebhookconfigurations", kind: "MutatingWebhookConfiguration", namespaced: false },
   ]);
   assert.deepEqual(
     groups.map((g) => g.name),
@@ -778,7 +781,14 @@ test("groupResources puts CSI* in Storage, CSR in Access, and remaining native k
   );
   assert.deepEqual(groups[0].items.map((r) => r.kind), ["CSIDriver"]);
   assert.deepEqual(groups[1].items.map((r) => r.kind), ["CertificateSigningRequest"]);
-  assert.deepEqual(groups[2].items.map((r) => r.kind), ["ControllerRevision", "Lease", "RuntimeClass"]);
+  assert.deepEqual(groups[2].items.map((r) => r.kind), [
+    "APIService",
+    "ControllerRevision",
+    "Lease",
+    "MutatingWebhookConfiguration",
+    "RuntimeClass",
+    "ValidatingWebhookConfiguration",
+  ]);
 });
 
 test("buildIngressSections and disconnected buildResourceMeter behave as expected", () => {

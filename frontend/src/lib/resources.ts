@@ -15,9 +15,6 @@ const sections: { name: string; kinds: string[] }[] = [
       "/Namespace",
       "/Event",
       "apiextensions.k8s.io/CustomResourceDefinition",
-      "admissionregistration.k8s.io/ValidatingWebhookConfiguration",
-      "admissionregistration.k8s.io/MutatingWebhookConfiguration",
-      "apiregistration.k8s.io/APIService",
     ],
   },
   {
