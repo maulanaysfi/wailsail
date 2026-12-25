@@ -56,6 +56,9 @@ const sections: { name: string; kinds: string[] }[] = [
       "/PersistentVolume",
       "storage.k8s.io/StorageClass",
       "storage.k8s.io/VolumeAttachment",
+      "storage.k8s.io/CSIDriver",
+      "storage.k8s.io/CSINode",
+      "storage.k8s.io/CSIStorageCapacity",
     ],
   },
   {
@@ -78,6 +81,7 @@ const sections: { name: string; kinds: string[] }[] = [
       "rbac.authorization.k8s.io/RoleBinding",
       "rbac.authorization.k8s.io/ClusterRole",
       "rbac.authorization.k8s.io/ClusterRoleBinding",
+      "certificates.k8s.io/CertificateSigningRequest",
     ],
   },
 ];
@@ -140,18 +144,21 @@ export function groupResources(all: ResourceType[]): ResourceGroup[] {
     }
     if (items.length) groups.push({ name: s.name, items, crd: false });
   }
-  const nativeRest = new Map<string, ResourceType[]>();
+  const systemRest: ResourceType[] = [];
   const crdRest = new Map<string, ResourceType[]>();
   for (const r of all) {
     const k = kindKey(r);
     if (used.has(k) || hidden.has(k)) continue;
+    if (nativeGroups.has(r.group)) {
+      systemRest.push(r);
+      continue;
+    }
     const g = r.group || "core";
-    const target = nativeGroups.has(r.group) ? nativeRest : crdRest;
-    if (!target.has(g)) target.set(g, []);
-    target.get(g)!.push(r);
+    if (!crdRest.has(g)) crdRest.set(g, []);
+    crdRest.get(g)!.push(r);
   }
-  for (const g of [...nativeRest.keys()].sort()) {
-    groups.push({ name: g, items: nativeRest.get(g)!.sort((a, b) => a.kind.localeCompare(b.kind)), crd: false });
+  if (systemRest.length) {
+    groups.push({ name: "System", items: systemRest.sort((a, b) => a.kind.localeCompare(b.kind)), crd: false });
   }
   for (const g of [...crdRest.keys()].sort()) {
     groups.push({ name: g, items: crdRest.get(g)!.sort((a, b) => a.kind.localeCompare(b.kind)), crd: true });

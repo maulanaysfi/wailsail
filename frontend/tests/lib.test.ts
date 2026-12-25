@@ -764,6 +764,23 @@ test("groupResources moves Gateway API and Cilium network policies into Network 
   );
 });
 
+test("groupResources puts CSI* in Storage, CSR in Access, and remaining native kinds in System", () => {
+  const groups = groupResources([
+    { group: "storage.k8s.io", version: "v1", resource: "csidrivers", kind: "CSIDriver", namespaced: false },
+    { group: "certificates.k8s.io", version: "v1", resource: "certificatesigningrequests", kind: "CertificateSigningRequest", namespaced: false },
+    { group: "apps", version: "v1", resource: "controllerrevisions", kind: "ControllerRevision", namespaced: true },
+    { group: "coordination.k8s.io", version: "v1", resource: "leases", kind: "Lease", namespaced: true },
+    { group: "node.k8s.io", version: "v1", resource: "runtimeclasses", kind: "RuntimeClass", namespaced: false },
+  ]);
+  assert.deepEqual(
+    groups.map((g) => g.name),
+    ["Storage", "Access", "System"],
+  );
+  assert.deepEqual(groups[0].items.map((r) => r.kind), ["CSIDriver"]);
+  assert.deepEqual(groups[1].items.map((r) => r.kind), ["CertificateSigningRequest"]);
+  assert.deepEqual(groups[2].items.map((r) => r.kind), ["ControllerRevision", "Lease", "RuntimeClass"]);
+});
+
 test("buildIngressSections and disconnected buildResourceMeter behave as expected", () => {
   const ing = {
     spec: {
