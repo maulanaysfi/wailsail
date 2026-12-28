@@ -39,6 +39,7 @@ import {
   buildSelectorEntries,
   buildSpecRows,
   extractHttpRouteResolvedServices,
+  extractIngressResolvedServices,
   filterControlledPods,
   podSummaryColumns,
   unreadyWorkloadCells,
@@ -742,6 +743,30 @@ test("buildHttpRouteSections and extractHttpRouteResolvedServices parse HTTPRout
   assert.equal(svcs.length, 2);
   assert.deepEqual(svcs[0], { key: "prod/web:80", name: "web", namespace: "prod", port: "80", weight: "90" });
   assert.deepEqual(svcs[1], { key: "canary/web-canary:8080", name: "web-canary", namespace: "canary", port: "8080", weight: "10" });
+
+  const ingSvcs = extractIngressResolvedServices(
+    {
+      spec: {
+        defaultBackend: { service: { name: "fallback", port: { number: 80 } } },
+        rules: [
+          {
+            host: "app.example.com",
+            http: {
+              paths: [
+                { path: "/", backend: { service: { name: "web", port: { name: "http" } } } },
+                { path: "/api", backend: { service: { name: "web", port: { name: "http" } } } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    "prod",
+  );
+  assert.deepEqual(ingSvcs, [
+    { key: "prod/fallback:80", name: "fallback", namespace: "prod", port: "80", weight: "—" },
+    { key: "prod/web:http", name: "web", namespace: "prod", port: "http", weight: "—" },
+  ]);
 });
 
 test("groupResources moves Gateway API and Cilium network policies into Network and hides missing CRDs", () => {

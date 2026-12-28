@@ -26,6 +26,7 @@
     buildIngressSections,
     buildSpecRows,
     extractHttpRouteResolvedServices,
+    extractIngressResolvedServices,
   } from "../lib/specs";
   import { startPointerDrag } from "../lib/dom";
   import { kindKey, ownerJumpKinds, restartableKinds, scalableKinds, workloadLogKinds } from "../lib/resources";
@@ -140,7 +141,13 @@
           ? buildGenericObjectSections(obj)
           : [],
   );
-  const httpRouteServices = $derived(isHttpRoute ? extractHttpRouteResolvedServices(obj, sel.namespace) : []);
+  const httpRouteServices = $derived(
+    isHttpRoute
+      ? extractHttpRouteResolvedServices(obj, sel.namespace)
+      : isIngress
+        ? extractIngressResolvedServices(obj, sel.namespace)
+        : [],
+  );
   const podResourceType = $derived(
     app.resources.find((x) => kindKey(x) === "/Pod") ?? {
       group: "",
@@ -1091,9 +1098,9 @@
 
         {/if}
 
-        {#if isHttpRoute}
+        {#if isHttpRoute || isIngress}
           <section class="section">
-            <h4>Resolved Service ({httpRouteServices.length})</h4>
+            <h4>Resolved Services ({httpRouteServices.length})</h4>
             {#if httpRouteServices.length === 0}
               <p class="muted empty-inline">No resolved services.</p>
             {:else}

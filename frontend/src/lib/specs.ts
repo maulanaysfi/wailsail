@@ -792,6 +792,46 @@ export function extractHttpRouteResolvedServices(
   return out;
 }
 
+/** Extract resolved backend Services from an Ingress manifest. */
+export function extractIngressResolvedServices(
+  obj: Record<string, any> | null,
+  fallbackNamespace: string,
+): HttpRouteResolvedService[] {
+  if (!obj || !isPlainObject(obj.spec)) return [];
+  const seen = new Set<string>();
+  const out: HttpRouteResolvedService[] = [];
+  const pushSvc = (svc: unknown) => {
+    if (!isPlainObject(svc) || !svc.name) return;
+    const name = String(svc.name);
+    const namespace = String(fallbackNamespace ?? "");
+    const pObj = isPlainObject(svc.port) ? svc.port : null;
+    const port =
+      pObj?.number !== undefined && pObj?.number !== null
+        ? String(pObj.number)
+        : typeof pObj?.name === "string" && pObj.name
+          ? pObj.name
+          : "—";
+    const key = `${namespace}/${name}:${port}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ key, name, namespace, port, weight: "—" });
+  };
+  if (isPlainObject(obj.spec.defaultBackend)) {
+    pushSvc(obj.spec.defaultBackend.service);
+  }
+  if (Array.isArray(obj.spec.rules)) {
+    for (const rule of obj.spec.rules) {
+      if (!isPlainObject(rule) || !isPlainObject(rule.http) || !Array.isArray(rule.http.paths)) continue;
+      for (const path of rule.http.paths) {
+        if (isPlainObject(path) && isPlainObject(path.backend)) {
+          pushSvc(path.backend.service);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export interface ControlledPodsPlan {
   mode: "owner" | "deployment" | "cronjob" | "service" | "node" | "namespace";
   uid: string;

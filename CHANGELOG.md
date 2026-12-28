@@ -7,9 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Ingress Resolved Services & Resolved Pods (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`)**: Added `Resolved Services` and `Resolved Pods` sections to `Ingress` `DetailDrawer`, reusing the shared backend service-to-pod resolver and double-click navigation.
 - **DetailDrawer Label Copy Buttons & 3-Line Collapse (`DetailDrawer.svelte`)**: Added a copy icon button inside every label chip (copying `key=value`) and capped label chips to 3 lines with a `Show more` / `Show less` toggle when overflowing.
 
 ### Fixed
+- **Resolved Services Heading (`DetailDrawer.svelte`)**: Renamed `Resolved Service` section heading to `Resolved Services`.
 - **Duplicate Selectors on Tree-Rendered Objects (`DetailDrawer.svelte`)**: Removed the duplicate selector chip grid below `HttpRouteSpec` so `NetworkPolicy` and other tree-rendered objects show selectors only once in the YAML-like tree.
 
 ### Changed
