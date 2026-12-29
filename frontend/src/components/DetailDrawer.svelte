@@ -273,11 +273,17 @@
     }
   });
 
+  let lastReconnect = untrack(() => app.reconnectNonce);
+
   $effect(() => {
-    app.reconnectNonce;
-    if (error && !editing && !loading) {
-      untrack(() => load());
-    }
+    const nonce = app.reconnectNonce;
+    if (nonce === lastReconnect) return;
+    lastReconnect = nonce;
+    untrack(() => {
+      if (error && !editing && !loading) {
+        load();
+      }
+    });
   });
 
   $effect(() => {
