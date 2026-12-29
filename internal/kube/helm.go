@@ -687,6 +687,10 @@ func (s *Service) RollbackHelmRelease(contextName, namespace, name string, revis
 	if err != nil {
 		return err
 	}
+	return s.rollbackHelmRelease(c, namespace, name, revision)
+}
+
+func (s *Service) rollbackHelmRelease(c *Clients, namespace, name string, revision int) error {
 	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
 	defer cancel()
 	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
@@ -751,6 +755,10 @@ func (s *Service) UpgradeHelmRelease(contextName, namespace, name, valuesYAML st
 	if err != nil {
 		return err
 	}
+	return s.upgradeHelmRelease(c, namespace, name, valuesYAML)
+}
+
+func (s *Service) upgradeHelmRelease(c *Clients, namespace, name, valuesYAML string) error {
 	newConfig := map[string]any{}
 	if strings.TrimSpace(valuesYAML) != "" {
 		if err := yaml.Unmarshal([]byte(valuesYAML), &newConfig); err != nil {
@@ -777,8 +785,10 @@ func (s *Service) UpgradeHelmRelease(contextName, namespace, name, valuesYAML st
 
 	nextRev := latest.Version + 1
 	kubeVer := "v1.30.0"
-	if v, verr := c.Discovery.ServerVersion(); verr == nil && v != nil && v.GitVersion != "" {
-		kubeVer = v.GitVersion
+	if c.Discovery != nil {
+		if v, verr := c.Discovery.ServerVersion(); verr == nil && v != nil && v.GitVersion != "" {
+			kubeVer = v.GitVersion
+		}
 	}
 
 	newManifest, newNotes, err := renderHelmChart(latest.Chart, name, namespace, nextRev, newConfig, kubeVer, c)

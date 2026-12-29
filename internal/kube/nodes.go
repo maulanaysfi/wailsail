@@ -70,12 +70,16 @@ func (s *Service) CordonNode(contextName, name string, unschedulable bool) error
 	if err != nil {
 		return err
 	}
+	return s.cordonNode(c, name, unschedulable)
+}
+
+func (s *Service) cordonNode(c *Clients, name string, unschedulable bool) error {
 	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
 	defer cancel()
 	patch, _ := json.Marshal(map[string]any{
 		"spec": map[string]any{"unschedulable": unschedulable},
 	})
-	_, err = c.Typed.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err := c.Typed.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }
 
@@ -126,7 +130,11 @@ func (s *Service) DrainNode(contextName, name string, opts DrainOptions) (DrainR
 	if err != nil {
 		return DrainResult{}, err
 	}
-	if err := s.CordonNode(contextName, name, true); err != nil {
+	return s.drainNode(c, name, opts)
+}
+
+func (s *Service) drainNode(c *Clients, name string, opts DrainOptions) (DrainResult, error) {
+	if err := s.cordonNode(c, name, true); err != nil {
 		return DrainResult{}, fmt.Errorf("cordon node %s: %w", name, err)
 	}
 	res := DrainResult{Cordoned: true}

@@ -534,3 +534,64 @@ data:
 		t.Fatalf("expected Present=1 Desired=2, got %+v", st)
 	}
 }
+
+func TestUpgradeAndRollbackHelmRelease(t *testing.T) {
+	c, dyn := newTestHelmClients()
+	rel1 := sampleHelmRelease(1, "deployed", 1)
+	rel1.Chart = &helmChart{
+		Metadata: &helmChartMeta{Name: "webapp", Version: "1.0.0"},
+		Values:   map[string]any{"greeting": "hello"},
+		Templates: []*helmFile{{
+			Name: "templates/cm.yaml",
+			Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: webapp-cfg\ndata:\n  greeting: {{ .Values.greeting | quote }}\n"),
+		}},
+	}
+	rel1.Config = map[string]any{"greeting": "hello"}
+	rel1.Manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: webapp-cfg\ndata:\n  greeting: \"hello\"\n"
+	raw1, err := encodeHelmReleaseData(rel1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec1 := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      helmSecretName("webapp", 1),
+			Namespace: "prod",
+			Labels:    map[string]string{"owner": "helm", "name": "webapp", "version": "1", "status": "deployed"},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": raw1},
+	}
+	c.Typed = k8sfake.NewSimpleClientset(sec1)
+
+	var applied []string
+	dyn.PrependReactor("patch", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		pa := action.(k8stesting.PatchAction)
+		applied = append(applied, string(pa.GetPatch()))
+		return true, &unstructured.Unstructured{}, nil
+	})
+
+	svc := &Service{baseCtx: context.Background()}
+	if err := svc.upgradeHelmRelease(c, "prod", "webapp", "greeting: world\n"); err != nil {
+		t.Fatalf("upgradeHelmRelease: %v", err)
+	}
+	if len(applied) != 1 || !strings.Contains(applied[0], `"world"`) {
+		t.Fatalf("expected SSA patch with greeting=world, got %+v", applied)
+	}
+	s1, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 1), metav1.GetOptions{})
+	s2, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	if s1.Labels["status"] != "superseded" || s2 == nil || s2.Labels["status"] != "deployed" {
+		t.Fatalf("expected v1 superseded and v2 deployed, got v1=%v v2=%v", s1.Labels["status"], s2)
+	}
+
+	if err := svc.rollbackHelmRelease(c, "prod", "webapp", 1); err != nil {
+		t.Fatalf("rollbackHelmRelease: %v", err)
+	}
+	if len(applied) != 2 || !strings.Contains(applied[1], `"hello"`) {
+		t.Fatalf("expected rollback SSA patch with greeting=hello, got %+v", applied)
+	}
+	s2After, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	s3, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 3), metav1.GetOptions{})
+	if s2After.Labels["status"] != "superseded" || s3 == nil || s3.Labels["status"] != "deployed" {
+		t.Fatalf("expected v2 superseded and v3 deployed after rollback, got v2=%v v3=%v", s2After.Labels["status"], s3)
+	}
+}
