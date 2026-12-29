@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.4.4-beta] - 2026-12-29
+## [0.4.4] - 2026-12-29
 
 ### Changed
 - **DetailDrawer Action Buttons (`DetailDrawer.svelte`, `style.css`)**: Replaced the generic refresh icon button with a yellow rollout/restart icon button for restartable workload controllers (`Deployment`, `StatefulSet`, `DaemonSet`), removed the refresh button on other resources, and moved `Scale` into the right-side action icon group using an up/down arrow icon (`Icon name="scale"`).
