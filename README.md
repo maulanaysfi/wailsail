@@ -125,6 +125,18 @@ wails3 dev
 
 See [AGENTS.md](AGENTS.md) for architecture and service contracts, [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, and [RELEASE.md](RELEASE.md) for versioning and release steps.
 
+## Reporting an Issue
+
+Open an issue on [GitHub Issues](https://github.com/maulanaysfi/wailsail/issues) with steps to reproduce, your OS and Kubernetes version, and screenshots if relevant.
+
+Attach the application log file if the issue involves errors or crashes:
+
+- **Linux**: `~/.config/wailsail/wailsail.log` (or `$XDG_CONFIG_HOME/wailsail/wailsail.log`)
+- **macOS**: `~/Library/Application Support/wailsail/wailsail.log`
+- **Windows**: `%AppData%\wailsail\wailsail.log`
+
+Review the log and remove any sensitive cluster details before sharing.
+
 ## Credits & Licenses
 
 Licensed under [MIT](LICENSE). Built with [Go](https://go.dev/) (BSD-3-Clause), [Wails v3](https://v3.wails.io/) (MIT), [Svelte 5](https://svelte.dev/) (MIT), and [Google Sans Flex](frontend/public/fonts/OFL.txt) (SIL OFL 1.1).
