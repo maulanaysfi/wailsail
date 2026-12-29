@@ -439,8 +439,13 @@ func computeHelmResourceStatus(parentCtx context.Context, c *Clients, defaultNam
 		wg.Add(1)
 		go func(idx int, desired *unstructured.Unstructured) {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				results[idx] = itemResult{err: true}
+				return
+			}
 
 			ref, rerr := resolveObjectRef(c, desired, defaultNamespace)
 			if rerr != nil {
@@ -491,7 +496,7 @@ func computeHelmResourceStatus(parentCtx context.Context, c *Clients, defaultNam
 	switch {
 	case st.Missing > 0 || st.Drifted > 0:
 		st.SyncStatus = "Desynced"
-	case hadErr && st.Present == 0:
+	case hadErr:
 		st.SyncStatus = "Unknown"
 	default:
 		st.SyncStatus = "Synced"

@@ -491,3 +491,46 @@ func TestCommitHelmRevisionCreatesBeforeSuperseding(t *testing.T) {
 		t.Fatalf("expected v2 deployed, got %+v", v2)
 	}
 }
+
+func TestComputeHelmResourceStatusPartialErrorReturnsUnknown(t *testing.T) {
+	c, dyn := newTestHelmClients()
+	cmOK := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata":   map[string]any{"name": "cm-ok", "namespace": "prod"},
+		"data":       map[string]any{"a": "1"},
+	}}
+	_, err := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace("prod").Create(context.Background(), cmOK, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn.PrependReactor("get", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		ga := action.(k8stesting.GetAction)
+		if ga.GetName() == "cm-denied" {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "cm-denied", nil)
+		}
+		return false, nil, nil
+	})
+
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-ok
+data:
+  a: "1"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-denied
+data:
+  b: "2"
+`
+	st := computeHelmResourceStatus(context.Background(), c, "prod", manifest)
+	if st.SyncStatus != "Unknown" {
+		t.Fatalf("expected SyncStatus=Unknown on partial 403 error, got %+v", st)
+	}
+	if st.Present != 1 || st.Desired != 2 {
+		t.Fatalf("expected Present=1 Desired=2, got %+v", st)
+	}
+}
