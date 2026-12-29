@@ -1,10 +1,10 @@
 {
 	"fixed": {
-		"file_version": "0.4.3"
+		"file_version": "0.4.4"
 	},
 	"info": {
 		"0409": {
-			"ProductVersion": "0.4.3-beta",
+			"ProductVersion": "0.4.4-beta",
 			"CompanyName": "Maulana Yusuf",
 			"FileDescription": "wailsail",
 			"LegalCopyright": "(c) 2026, Maulana Yusuf",

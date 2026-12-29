@@ -78,7 +78,7 @@ const defaultSettings: SettingsData = {
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.4.3 (beta)";
+export const APP_VERSION = "v0.4.4 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
