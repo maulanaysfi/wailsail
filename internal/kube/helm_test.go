@@ -409,3 +409,39 @@ func TestHelmTrackerTenPlusRevisionsSelectsLatest(t *testing.T) {
 		t.Fatal("stale v9 sync status must not overwrite v10")
 	}
 }
+
+func TestRenderHelmChartExcludesHooks(t *testing.T) {
+	ch := &helmChart{
+		Metadata: &helmChartMeta{Name: "demo", Version: "1.0.0"},
+		Templates: []*helmFile{
+			{
+				Name: "templates/configmap.yaml",
+				Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-cm\ndata:\n  k: v\n"),
+			},
+			{
+				Name: "templates/tests/test-connection.yaml",
+				Data: []byte("apiVersion: v1\nkind: Pod\nmetadata:\n  name: {{ .Release.Name }}-test\n  annotations:\n    \"helm.sh/hook\": test\nspec:\n  containers: []\n"),
+			},
+			{
+				Name: "templates/mixed.yaml",
+				Data: []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: cleanup\n  annotations:\n    helm.sh/hook: post-delete\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{ .Release.Name }}-svc\n"),
+			},
+		},
+	}
+	manifest, _, err := renderHelmChart(ch, "demo", "prod", 2, nil, "v1.30.0", nil)
+	if err != nil {
+		t.Fatalf("renderHelmChart: %v", err)
+	}
+	objs, err := DecodeManifest(manifest)
+	if err != nil {
+		t.Fatalf("DecodeManifest: %v", err)
+	}
+	if len(objs) != 2 {
+		t.Fatalf("expected 2 non-hook objects (ConfigMap, Service), got %d:\n%s", len(objs), manifest)
+	}
+	for _, o := range objs {
+		if o.GetAnnotations()["helm.sh/hook"] != "" {
+			t.Fatalf("hook object leaked into rendered manifest: %s/%s", o.GetKind(), o.GetName())
+		}
+	}
+}

@@ -1,12 +1,14 @@
 package kube
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"sort"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	sprig "github.com/Masterminds/sprig/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 )
@@ -319,10 +322,46 @@ func renderHelmChart(ch *helmChart, releaseName, namespace string, revision int,
 		if !strings.HasSuffix(base, ".yaml") && !strings.HasSuffix(base, ".yml") {
 			continue
 		}
-		fmt.Fprintf(&manifestBuf, "---\n# Source: %s\n%s\n", fullName, rendered)
+		filtered := stripHelmHookDocs(rendered)
+		if filtered == "" {
+			continue
+		}
+		fmt.Fprintf(&manifestBuf, "---\n# Source: %s\n%s\n", fullName, filtered)
 	}
 
 	return strings.TrimSpace(manifestBuf.String()), strings.TrimSpace(notesBuf.String()), nil
+}
+
+// stripHelmHookDocs removes any YAML document annotated with a non-empty
+// "helm.sh/hook" annotation so chart upgrade rendering does not apply test pods
+// or lifecycle hooks as managed live resources.
+func stripHelmHookDocs(rendered string) string {
+	reader := utilyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(rendered)))
+	var kept []string
+	for {
+		doc, err := reader.Read()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			// Fallback: keep raw rendered text if splitting fails.
+			return rendered
+		}
+		trimmed := strings.TrimSpace(string(doc))
+		if trimmed == "" {
+			continue
+		}
+		var meta struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		}
+		if yaml.Unmarshal(doc, &meta) == nil && strings.TrimSpace(meta.Metadata.Annotations["helm.sh/hook"]) != "" {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, "\n---\n")
 }
 
 func helmTemplateFuncs(t *template.Template, includedNames map[string]int, funcMapPtr *template.FuncMap, c *Clients) template.FuncMap {
