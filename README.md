@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="#screenshots">Screenshots</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#development">Development</a> ·
@@ -21,23 +20,37 @@
 
 **`wailsail`** connects straight to your Kubernetes clusters via `k8s.io/client-go` using your existing kubeconfigs—no proxy server or Electron bundle required.
 
-## Screenshots
-
-| Overview — Health | Overview — Resources |
-| :---: | :---: |
-| ![Overview Health showing cluster health cards and recent warning events](img/overview-health.png) | ![Overview Resources showing cluster usage, allocation, node summary, and namespace workloads](img/overview-resource.png) |
-
-| Detail Drawer — Split View | Detail Drawer — Multi-Tab Full View |
-| :---: | :---: |
-| ![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png) | ![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab.png) |
-
 ## Highlights
 
-- **Cluster Overview (`Health` & `Resources`)**. Track health across Nodes, workloads, storage, optional `cert-manager.io` / `argoproj.io` / `Helm` releases, and recent warnings/restarts alongside cluster CPU, memory, pod allocation, and per-namespace usage.
+### Cluster Health Overview
+
+Track health across Nodes, workloads, storage, optional `cert-manager.io` / `argoproj.io` / `Helm` releases (with drift-aware status), and recent warnings or container restarts filterable by `1h`, `7h`, or `24h`.
+
+![Overview Health showing cluster health cards and recent warning events](img/overview-health.png)
+
+### Cluster Resources Overview
+
+Monitor cluster-wide CPU, memory, and pod usage and allocation, highest/average/lowest Node usage, and per-namespace workload usage scaled to cluster allocatable capacity.
+
+![Overview Resources showing cluster usage, allocation, node summary, and namespace workloads](img/overview-resource.png)
+
+### Split-View Detail Drawer
+
+Inspect metadata (copyable labels with 3-line collapse), annotations, curated specs, YAML-like indented trees for `HTTPRoute`/`Ingress`/CRDs, `Resolved Services`/`Resolved Pods`, masked `Secret`/`ConfigMap` data, conditions, and events alongside the live watch table.
+
+![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png)
+
+### Full-Page Multi-Tab Inspection
+
+Open any resource in its own full-page tab with independent Back/Forward history, preserved scroll position, and quick switching across clusters, namespaces, and objects.
+
+![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab.png)
+
+### More Features
+
 - **Multi-Cluster & Custom Kubeconfigs**. Merges `~/.kube/config`, `$KUBECONFIG`, and custom files or folders, remembers per-context namespaces, and monitors live connection health.
-- **Discovery-Driven Sidebar & Helm Releases**. Automatically discovers built-in and custom resources (`CRDs`), groups low-frequency native plumbing under `System`, and manages in-cluster **Helm Releases** (revision history, User/Merged values, live drift `Sync Status`, Values edit → Upgrade, Sync, Rollback, rendered Manifest, and Uninstall).
+- **Discovery-Driven Sidebar & Helm Releases**. Automatically discovers built-in and custom resources (`CRDs`), groups low-frequency native plumbing under `System`, and manages in-cluster **Helm Releases** (revision history, User/Merged values, async drift `Sync Status`, Values edit → Upgrade, Sync, Rollback, rendered Manifest, and Uninstall).
 - **Live Watch Tables & Node Actions**. Streams `meta.k8s.io/v1` tables with batched updates, draggable/resizable columns, live Pod and Node CPU/memory usage meters, boolean & `HTTPRoute` `Accepted`/`Resolved` columns, and Node `Cordon`/`Uncordon`/`Drain` (with options modal).
-- **Detail Drawer & Neat YAML**. Inspect metadata (with label copy buttons and 3-line collapse), YAML-like indented specs for `HTTPRoute`, `Ingress`, and CRDs, `Resolved Services`/`Resolved Pods`, masked `Secret`/`ConfigMap` pairs, conditions, and events—in split view or full-page tabs with **Neat** YAML cleanup and Server-Side Apply.
 - **Logs, Shell & Port Forwarding**. Follow container or aggregated workload logs, open interactive `@xterm/xterm` shells in a persistent bottom dock (with clean EOF termination and context-switch prompt), forward Pod/Service ports to `127.0.0.1`, and customize Light/Dark/System themes and UI scale (`50%`–`150%`).
 
 ## Installation
