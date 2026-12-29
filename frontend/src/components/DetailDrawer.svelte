@@ -1089,7 +1089,12 @@
         {/if}
 
         {#if podsPlan}
-          <ControlledPodsSection plan={podsPlan} resetKey={selResetKey} scrollToken={overviewScrollToken} />
+          <ControlledPodsSection
+            plan={podsPlan}
+            resetKey={selResetKey}
+            scrollToken={overviewScrollToken}
+            visible={visible && tab === "overview"}
+          />
         {/if}
 
         {#if isPod}

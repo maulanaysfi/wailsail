@@ -27,10 +27,12 @@
     plan,
     resetKey,
     scrollToken,
+    visible = true,
   }: {
     plan: ControlledPodsPlan;
     resetKey: string;
     scrollToken: number;
+    visible?: boolean;
   } = $props();
 
   const POD_PAGE_SIZE = 5;
@@ -102,6 +104,7 @@
       });
       return;
     }
+    if (!visible) return;
 
     const podRef = untrack(() =>
       resourceRefOrDefault("", "Pod", { group: "", version: "v1", resource: "pods", kind: "Pod", namespaced: true }),

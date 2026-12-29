@@ -145,7 +145,7 @@
     };
   });
 
-  // Poll live Pod or Node metrics while on the Pod or Node page.
+  // Poll live Pod or Node metrics while on the Pod or Node page and visible.
   $effect(() => {
     const ctx = app.context;
     const ns = app.namespace;
@@ -158,6 +158,7 @@
       metricsAvailable = false;
       return;
     }
+    if (!active) return;
     let cancelled = false;
     const pull = () => {
       if (podView) {
