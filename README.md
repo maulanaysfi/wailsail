@@ -123,7 +123,7 @@ wails3 dev
 ./scripts/build.sh
 ```
 
-See [AGENTS.md](AGENTS.md) for architecture and service contracts, and [RELEASE.md](RELEASE.md) for versioning and release steps.
+See [AGENTS.md](AGENTS.md) for architecture and service contracts, [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, and [RELEASE.md](RELEASE.md) for versioning and release steps.
 
 ## Credits & Licenses
 
