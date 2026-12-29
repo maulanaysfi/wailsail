@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -428,45 +429,58 @@ func (s *Service) resolvePodsForServices(c *Clients, svcSet map[resolvedSvcKey]s
 	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
 	defer cancel()
 
-	seenPods := map[string]struct{}{}
-	var out []Row
+	var (
+		mu       sync.Mutex
+		seenPods = map[string]struct{}{}
+		out      []Row
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, 4)
+	)
 	for sk := range svcSet {
-		svc, err := c.Typed.CoreV1().Services(sk.ns).Get(ctx, sk.name, metav1.GetOptions{})
-		if err != nil || len(svc.Spec.Selector) == 0 {
-			continue
-		}
-		parts := make([]string, 0, len(svc.Spec.Selector))
-		for k, v := range svc.Spec.Selector {
-			parts = append(parts, k+"="+v)
-		}
-		sort.Strings(parts)
-		pods, err := c.Typed.CoreV1().Pods(sk.ns).List(ctx, metav1.ListOptions{
-			LabelSelector: strings.Join(parts, ","),
-		})
-		if err != nil {
-			continue
-		}
-		for i := range pods.Items {
-			p := &pods.Items[i]
-			key := string(p.UID)
-			if key == "" {
-				key = p.Namespace + "/" + p.Name
+		wg.Add(1)
+		go func(sk resolvedSvcKey) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
 			}
-			if _, dup := seenPods[key]; dup {
-				continue
+			svc, err := c.Typed.CoreV1().Services(sk.ns).Get(ctx, sk.name, metav1.GetOptions{})
+			if err != nil || len(svc.Spec.Selector) == 0 {
+				return
 			}
-			seenPods[key] = struct{}{}
-			ready, total, status, restarts := podRowSummary(p)
-			out = append(out, Row{
-				Key:       key,
-				UID:       string(p.UID),
-				Name:      p.Name,
-				Namespace: p.Namespace,
-				Created:   p.CreationTimestamp.UTC().Format(time.RFC3339),
-				Cells:     []string{p.Name, fmt.Sprintf("%d/%d", ready, total), status, fmt.Sprintf("%d", restarts)},
+			pods, err := c.Typed.CoreV1().Pods(sk.ns).List(ctx, metav1.ListOptions{
+				LabelSelector: labels.SelectorFromSet(svc.Spec.Selector).String(),
 			})
-		}
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range pods.Items {
+				p := &pods.Items[i]
+				key := string(p.UID)
+				if key == "" {
+					key = p.Namespace + "/" + p.Name
+				}
+				if _, dup := seenPods[key]; dup {
+					continue
+				}
+				seenPods[key] = struct{}{}
+				ready, total, status, restarts := podRowSummary(p)
+				out = append(out, Row{
+					Key:       key,
+					UID:       string(p.UID),
+					Name:      p.Name,
+					Namespace: p.Namespace,
+					Created:   p.CreationTimestamp.UTC().Format(time.RFC3339),
+					Cells:     []string{p.Name, fmt.Sprintf("%d/%d", ready, total), status, fmt.Sprintf("%d", restarts)},
+				})
+			}
+		}(sk)
 	}
+	wg.Wait()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
 			return out[i].Namespace < out[j].Namespace
