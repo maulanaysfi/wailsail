@@ -11,7 +11,7 @@
     type Row,
     type WatchEvent,
   } from "../lib/api";
-  import { startPointerDrag } from "../lib/dom";
+  import { observeOverflow, startPointerDrag } from "../lib/dom";
   import { app, cssZoom, refOf } from "../lib/store.svelte";
   import {
     age,
@@ -289,29 +289,6 @@
 
   function toggleMsg(key: string) {
     expandedMsgs = { ...expandedMsgs, [key]: !expandedMsgs[key] };
-  }
-
-  function detectOverflow(el: HTMLElement, key: string) {
-    let curKey = key;
-    const measure = () => {
-      if (expandedMsgs[curKey]) return;
-      const isOver = el.scrollWidth > el.clientWidth + 1;
-      if (!!truncatedMsgs[curKey] !== isOver) {
-        truncatedMsgs = { ...truncatedMsgs, [curKey]: isOver };
-      }
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    requestAnimationFrame(measure);
-    return {
-      update(nextKey: string) {
-        curKey = nextKey;
-        requestAnimationFrame(measure);
-      },
-      destroy() {
-        ro?.disconnect();
-      },
-    };
   }
 
   const baseCols = $derived.by<DisplayCol[]>(() => {
@@ -700,7 +677,16 @@
                     <span
                       class="msg-cell-text"
                       class:expanded={rowMsgExpanded}
-                      use:detectOverflow={r.key}
+                      use:observeOverflow={{
+                        axis: "x",
+                        disabled: !!expandedMsgs[r.key],
+                        key: r.key,
+                        onChange: (isOver) => {
+                          if (!!truncatedMsgs[r.key] !== isOver) {
+                            truncatedMsgs = { ...truncatedMsgs, [r.key]: isOver };
+                          }
+                        },
+                      }}
                     >{v}</span>
                     {#if canToggle}
                       <button

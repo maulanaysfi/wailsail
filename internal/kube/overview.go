@@ -14,7 +14,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -804,10 +803,6 @@ func summarizeHelmHealthWithSync(ctx context.Context, c *Clients, secrets *corev
 	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(rows)), true
 }
 
-func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
-	return summarizeHelmHealthWithSync(context.Background(), nil, secrets)
-}
-
 func collectOverviewEvents(events *corev1.EventList, pods *corev1.PodList, cutoff time.Time) []OverviewEvent {
 	var out []OverviewEvent
 	if events != nil {
@@ -959,15 +954,10 @@ func (s *Service) ClusterResources(contextName string) (ClusterResourcesResult, 
 	}
 	podMetricsAvail := podMetricsErr == nil
 
-	var podMetrics map[string]ContainerMetrics
-	if podMetricsAvail {
-		podMetrics = parseAllPodsMetricsJSON(podMetricsRaw)
-	}
 	var rawPodList podMetricsListPayload
 	if podMetricsAvail {
 		_ = json.Unmarshal(podMetricsRaw, &rawPodList)
 	}
-	_ = podMetrics // namespace aggregation uses rawPodList containers cleanly
 
 	return computeClusterResources(nodes, pods, nodeMetrics, &rawPodList, nodeMetricsAvail, podMetricsAvail), nil
 }
@@ -1393,5 +1383,3 @@ func fmtMemBytes(bytes int64) string {
 	}
 	return fmt.Sprintf("%dB", bytes)
 }
-
-var _ = meta.NoKindMatchError{}

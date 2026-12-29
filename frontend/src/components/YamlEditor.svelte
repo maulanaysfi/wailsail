@@ -16,7 +16,9 @@
   let preEl: HTMLPreElement | undefined = $state();
   let taEl: HTMLTextAreaElement | undefined = $state();
 
-  const lines = $derived(tokenizeYaml(value));
+  const LARGE_YAML_LIMIT = 80_000;
+  const tooLarge = $derived(value.length > LARGE_YAML_LIMIT);
+  const lines = $derived(tooLarge ? [] : tokenizeYaml(value));
 
   function syncScroll() {
     if (!preEl || !taEl) return;
@@ -48,6 +50,8 @@
 {#snippet highlighted()}
   {#if !value && placeholder}
     <span class="yaml-ph">{placeholder}</span>
+  {:else if tooLarge}
+    <span class="tok-plain">{value}</span>
   {:else}
     {#each lines as toks, li (li)}
       {#if toks.length === 0}

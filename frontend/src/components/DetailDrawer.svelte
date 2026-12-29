@@ -28,7 +28,7 @@
     extractHttpRouteResolvedServices,
     extractIngressResolvedServices,
   } from "../lib/specs";
-  import { startPointerDrag } from "../lib/dom";
+  import { observeOverflow, startPointerDrag } from "../lib/dom";
   import { kindKey, ownerJumpKinds, restartableKinds, scalableKinds, workloadLogKinds } from "../lib/resources";
   import ConfigDataTable from "./ConfigDataTable.svelte";
   import ControlledPodsSection from "./ControlledPodsSection.svelte";
@@ -104,25 +104,6 @@
     "Secret",
     "CustomResourceDefinition",
   ]);
-
-  function detectLabelsOverflow(el: HTMLElement, _key: string) {
-    const measure = () => {
-      if (labelsExpanded) return;
-      const over = el.scrollHeight > el.clientHeight + 1;
-      if (labelsOverflow !== over) labelsOverflow = over;
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    requestAnimationFrame(measure);
-    return {
-      update(_nextKey: string) {
-        requestAnimationFrame(measure);
-      },
-      destroy() {
-        ro?.disconnect();
-      },
-    };
-  }
 
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
@@ -871,7 +852,14 @@
                 <div
                   class="chips label-chips"
                   class:clamped={!labelsExpanded}
-                  use:detectLabelsOverflow={`${selResetKey}:${labels.length}`}
+                  use:observeOverflow={{
+                    axis: "y",
+                    disabled: labelsExpanded,
+                    key: `${selResetKey}:${labels.length}`,
+                    onChange: (over) => {
+                      if (labelsOverflow !== over) labelsOverflow = over;
+                    },
+                  }}
                 >
                   {#each labels as [k, v] (k)}
                     {@const ek = `lbl:${k}`}
@@ -1767,7 +1755,7 @@
     justify-content: center;
     text-align: center;
     gap: var(--space-2);
-    padding: var(--space-5);
+    padding: var(--space-4);
   }
   .deleted-title {
     margin: 0;
