@@ -29,7 +29,7 @@
 
 | Detail Drawer — Split View | Detail Drawer — Multi-Tab Full View |
 | :---: | :---: |
-| ![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png) | ![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab%20support.png) |
+| ![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png) | ![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab.png) |
 
 ## Highlights
 
