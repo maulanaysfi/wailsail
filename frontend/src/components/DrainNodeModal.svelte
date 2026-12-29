@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { parseDrainGracePeriod } from "../lib/format";
   import { app } from "../lib/store.svelte";
 
   let { nodeName, onClose }: { nodeName: string; onClose: () => void } = $props();
@@ -7,20 +8,15 @@
   let deleteEmptyDirData = $state(false);
   let force = $state(false);
   let disableEviction = $state(false);
-  let graceRaw = $state("");
+  let graceRaw = $state<number | null>(null);
   let busy = $state(false);
 
   async function submit(e: Event) {
     e.preventDefault();
-    const trimmed = graceRaw.trim();
-    let gracePeriodSeconds = -1;
-    if (trimmed !== "") {
-      const parsed = Number(trimmed);
-      if (!Number.isInteger(parsed) || parsed < 0) {
-        app.toast("Grace period must be a non-negative integer", "error");
-        return;
-      }
-      gracePeriodSeconds = parsed;
+    const gracePeriodSeconds = parseDrainGracePeriod(graceRaw);
+    if (gracePeriodSeconds === null) {
+      app.toast("Grace period must be a non-negative integer", "error");
+      return;
     }
     busy = true;
     try {
