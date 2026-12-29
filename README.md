@@ -36,24 +36,28 @@ Monitor cluster-wide CPU, memory, and pod usage and allocation, highest/average/
 
 ![Overview Resources showing cluster usage, allocation, node summary, and namespace workloads](img/overview-resource.png)
 
-### Split-View Detail Drawer
+### Detail Drawer & Multi-Tab Inspection
 
-Inspect metadata (copyable labels with 3-line collapse), annotations, curated specs, YAML-like indented trees for `HTTPRoute`/`Ingress`/CRDs, `Resolved Services`/`Resolved Pods`, masked `Secret`/`ConfigMap` data, conditions, and events alongside the live watch table.
+Inspect metadata (copyable labels with 3-line collapse), annotations, curated specs, YAML-like indented trees for `HTTPRoute`/`Ingress`/CRDs, `Resolved Services`/`Resolved Pods`, masked `Secret`/`ConfigMap` data, conditions, and events alongside the live watch table, or open any resource in its own full-page tab with independent Back/Forward history and preserved scroll position.
 
-![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png)
+| Split View | Full-Page Tab |
+| :---: | :---: |
+| ![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png) | ![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab.png) |
 
-### Full-Page Multi-Tab Inspection
+### Logs & Container Shell Dock
 
-Open any resource in its own full-page tab with independent Back/Forward history, preserved scroll position, and quick switching across clusters, namespaces, and objects.
+Follow container or aggregated workload logs (with timestamps, tail, wrap, pause, reconnect, and line filtering) and open interactive `@xterm/xterm` shells side-by-side in a persistent bottom dock with clean EOF termination and context-switch confirmation.
 
-![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab.png)
+| Container Logs | Interactive Shell |
+| :---: | :---: |
+| ![Pod logs viewer docked below the Pods table with timestamps and CPU/memory meters](img/logs.png) | ![Interactive container shell docked below the Pods table](img/shell.png) |
 
 ### More Features
 
 - **Multi-Cluster & Custom Kubeconfigs**. Merges `~/.kube/config`, `$KUBECONFIG`, and custom files or folders, remembers per-context namespaces, and monitors live connection health.
 - **Discovery-Driven Sidebar & Helm Releases**. Automatically discovers built-in and custom resources (`CRDs`), groups low-frequency native plumbing under `System`, and manages in-cluster **Helm Releases** (revision history, User/Merged values, async drift `Sync Status`, Values edit → Upgrade, Sync, Rollback, rendered Manifest, and Uninstall).
 - **Live Watch Tables & Node Actions**. Streams `meta.k8s.io/v1` tables with batched updates, draggable/resizable columns, live Pod and Node CPU/memory usage meters, boolean & `HTTPRoute` `Accepted`/`Resolved` columns, and Node `Cordon`/`Uncordon`/`Drain` (with options modal).
-- **Logs, Shell & Port Forwarding**. Follow container or aggregated workload logs, open interactive `@xterm/xterm` shells in a persistent bottom dock (with clean EOF termination and context-switch prompt), forward Pod/Service ports to `127.0.0.1`, and customize Light/Dark/System themes and UI scale (`50%`–`150%`).
+- **Port Forwarding & Preferences**. Forward Pod or Service ports to `127.0.0.1`, switch Light/Dark/System themes, and scale the UI (`50%`–`150%`).
 
 ## Installation
 
