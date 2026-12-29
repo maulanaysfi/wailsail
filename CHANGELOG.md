@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Application Log File (`internal/settings/applog.go`, `main.go`)**: Wrote application logs to `<UserConfigDir>/wailsail/wailsail.log` (same directory as `settings.json`), rotating to `wailsail.log.1` at 5 MiB and mirroring output to stderr.
+
+### Fixed
+- **Page Tab Reload on Switch (`App.svelte`)**: Kept all open `pageTabs` mounted (hiding inactive tabs with `display: none`) so switching between tabs preserves loaded data, expanded sections, drafts, and scroll position without refetching.
+
+### Added
 - **Ingress Resolved Services & Resolved Pods (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`)**: Added `Resolved Services` and `Resolved Pods` sections to `Ingress` `DetailDrawer`, reusing the shared backend service-to-pod resolver and double-click navigation.
 - **DetailDrawer Label Copy Buttons & 3-Line Collapse (`DetailDrawer.svelte`)**: Added a copy icon button inside every label chip (copying `key=value`) and capped label chips to 3 lines with a `Show more` / `Show less` toggle when overflowing.
 

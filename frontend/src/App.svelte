@@ -124,17 +124,20 @@
             <DetailDrawer sel={app.selection} visible={!app.activeTab && !app.overviewPage} />
           {/if}
         </div>
-        {#if app.activeTab}
-          {@const activeTab = app.activeTab}
-          <DetailDrawer
-            sel={activeTab.selection}
-            tabId={activeTab.id}
-            fullPage
-            onClose={() => app.closePageTab(activeTab.id)}
-          />
-        {:else if app.overviewPage === "health"}
+        {#each app.pageTabs as tab (tab.id)}
+          <div class="tab-page" class:hidden-pane={app.activePageTab !== tab.id}>
+            <DetailDrawer
+              sel={tab.selection}
+              tabId={tab.id}
+              fullPage
+              visible={app.activePageTab === tab.id}
+              onClose={() => app.closePageTab(tab.id)}
+            />
+          </div>
+        {/each}
+        {#if !app.activeTab && app.overviewPage === "health"}
           <OverviewHealth />
-        {:else if app.overviewPage === "resources"}
+        {:else if !app.activeTab && app.overviewPage === "resources"}
           <OverviewResources />
         {/if}
       </div>
@@ -341,6 +344,15 @@
     min-height: 0;
   }
   .hidden-pane {
+    display: none;
+  }
+  .tab-page {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .tab-page.hidden-pane {
     display: none;
   }
   .placeholder,

@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -34,6 +35,13 @@ func main() {
 	settingsPath, err := settings.DefaultPath()
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	if logCloser, logPath, lerr := settings.OpenAppLog(settingsPath); lerr != nil {
+		log.Printf("app log: %v", lerr)
+	} else {
+		defer logCloser.Close()
+		log.Printf("wailsail %s started (log: %s)", strings.TrimSpace(appVersion), logPath)
 	}
 
 	settingsSvc := settings.NewServiceWithVersion(settingsPath, appVersion)
