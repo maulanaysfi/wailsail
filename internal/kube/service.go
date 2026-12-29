@@ -75,9 +75,18 @@ func (s *Service) Contexts() ([]ContextInfo, error) {
 	return s.mgr.Contexts()
 }
 
+func (s *Service) clearOverviewCaches() {
+	s.overviewMu.Lock()
+	s.crdCache = nil
+	s.healthCache = nil
+	s.helmCache = nil
+	s.overviewMu.Unlock()
+}
+
 // Reload re-reads kubeconfig and drops cached clients and watches.
 func (s *Service) Reload() {
 	s.streams.StopAll()
+	s.clearOverviewCaches()
 	s.mgr.Reset()
 }
 
@@ -86,6 +95,7 @@ func (s *Service) Reload() {
 // standard loading rules ($KUBECONFIG, then ~/.kube/config).
 func (s *Service) SetKubeconfigPaths(paths []string) {
 	s.streams.StopAll()
+	s.clearOverviewCaches()
 	s.mgr.SetKubeconfigPaths(paths)
 }
 
