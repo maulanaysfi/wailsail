@@ -148,17 +148,6 @@
         ? extractIngressResolvedServices(obj, sel.namespace)
         : [],
   );
-  const podResourceType = $derived(
-    app.resources.find((x) => kindKey(x) === "/Pod") ?? {
-      group: "",
-      version: "v1",
-      resource: "pods",
-      kind: "Pod",
-      namespaced: true,
-      shortNames: ["po"],
-      verbs: [],
-    },
-  );
   const canWorkloadLogs = $derived(workloadLogKinds.has(kk));
   const canJumpOwner = $derived(ownerJumpKinds.has(kk));
   const canForward = $derived(kk === "/Pod" || kk === "/Service");
@@ -1183,7 +1172,7 @@
                   {#each resolvedPods as p (p.key)}
                     <tr
                       class="svc-row"
-                      ondblclick={() => app.selectObject({ type: podResourceType, namespace: p.namespace, name: p.name })}
+                      ondblclick={() => app.jumpToResource({ kind: "Pod", name: p.name }, p.namespace)}
                     >
                       <td class="mono val-text svc-name">{p.name}</td>
                       <td class="mono val-text">{p.namespace}</td>

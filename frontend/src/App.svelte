@@ -88,6 +88,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") {
       if (app.confirmRequest) app.answerConfirm(false);
+      else if (app.drainNodeName) app.drainNodeName = "";
       else if (app.scaleTarget) app.scaleTarget = null;
       else if (app.showSettings) app.showSettings = false;
       else if (app.showApply) app.showApply = false;

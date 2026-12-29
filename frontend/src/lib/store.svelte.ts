@@ -756,6 +756,9 @@ class AppState {
     }
     const names = this.contexts.map((c) => c.name);
     const pick = names.includes(prev) ? prev : (this.contexts.find((c) => c.current)?.name ?? names[0] ?? "");
+    if (!pick || pick !== prev) {
+      this.closeAllDock();
+    }
     if (pick) {
       const connect = this.selectContext(pick, {
         preserveResourceKey: prevResKey,
@@ -936,6 +939,7 @@ class AppState {
   }
 
   confirm(title: string, message: string, danger = false): Promise<boolean> {
+    this.confirmRequest?.resolve(false);
     return new Promise((resolve) => {
       this.confirmRequest = { title, message, danger, resolve };
     });
