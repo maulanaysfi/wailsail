@@ -93,7 +93,7 @@ func (s *Service) startWorkloadWithClient(typed kubernetes.Interface, namespace,
 	if uid == "" {
 		return "", fmt.Errorf("workload UID is required")
 	}
-	ctx, id, _ := s.streams.Start(s.baseCtx, streamID)
+	ctx, id, done := s.streams.Start(s.baseCtx, streamID)
 	agg := &workloadAggregator{
 		svc:       s,
 		typed:     typed,
@@ -113,7 +113,7 @@ func (s *Service) startWorkloadWithClient(typed kubernetes.Interface, namespace,
 		lastTotal: -1,
 	}
 	go func() {
-		defer s.streams.Stop(id)
+		defer done()
 		agg.run()
 	}()
 	return id, nil
