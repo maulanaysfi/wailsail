@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **DetailDrawer Reload Loop & Edit Guards (`DetailDrawer.svelte`, `store.svelte.ts`)**: Stopped infinite reload loops on 404/403/500 errors by tracking `reconnectNonce` changes, scoped `Escape` and `editOnOpen` to the visible tab/object, and prompted before discarding unsaved YAML/values edits.
+- **DrainNodeModal Grace Period & Escape (`DrainNodeModal.svelte`, `format.ts`, `App.svelte`)**: Handled numeric `<input type="number">` values cleanly in `DrainNodeModal` (`parseDrainGracePeriod`) and closed the drain modal on `Escape`.
+- **Helm Decoding, Watch Ordering, Hooks & Revision Commits (`internal/kube/service.go`, `helm.go`, `helm_watch.go`, `helm_render.go`)**: Decoded manifest integers as `int64` via `Unstructured.UnmarshalJSON` (fixing multi-replica drift false positives and 409 rebase), strictly selected the highest revision for 10+ revision releases and cancelled stale sync checks on relist, excluded `helm.sh/hook` templates during chart upgrades, created `v<N+1>` release Secrets before superseding prior `deployed` revisions, and reported `"Unknown"` sync status on partial fetch errors or timeouts.
+- **RPC Timeouts, Watch Backoff & Stream Cleanup (`internal/kube/`, `internal/logs/aggregate.go`, `internal/portforward/portforward.go`)**: Bounded one-shot Kubernetes RPCs with context timeouts, added backoff on immediate clean watch EOFs, used `stream.Registry`'s `done` callback in `StartWorkload` so reused stream IDs do not cancel replacement streams, cleared overview caches and closed idle HTTP connections on kubeconfig reload, and preserved semantically required empty maps (e.g. `NetworkPolicy.spec.podSelector: {}`) in `NeatObject`.
+- **Table Sorting, Event Scrolling & UI State (`ResourceTable.svelte`, `DetailDrawer.svelte`, `store.svelte.ts`, `ControlledPodsSection.svelte`)**: Fixed Node `CPU Usage` / `Memory Usage` sorting, stabilized scrolling when Event messages are expanded, paused hidden-tab metric polling and `ControlledPodsSection` watches, resolved overwritten `confirm()` promises, used `jumpToResource` for `Resolved Pods`, and cleaned up dock sessions on `reloadContexts`.
+- **Cluster Overview & CI Releases (`internal/kube/overview.go`, `internal/kube/service.go`, `.github/workflows/ci.yml`)**: Avoided caching failed `ClusterHealth` snapshots, cached per-release Helm sync checks for 60s, separated Node vs Pod metrics availability in `ClusterResources`, parallelized `resolvePodsForServices`, marked prerelease tags with `--prerelease` in CI, and verified `scripts/version` sync.
+
+### Changed
+- **Frontend & Backend Cleanup (`internal/kube/overview.go`, `yamlHighlight.ts`, `YamlEditor.svelte`, `dom.ts`, `style.css`, `specs.ts`)**: Removed dead code and duplicate JSON decoding, hoisted delimiter checks in `yamlHighlight.ts` with a plain-text fallback for large YAML (>80 KB), consolidated `ResizeObserver` overflow detection into shared `observeOverflow` with `cancelAnimationFrame` cleanup, and removed the unused AppImage helper script.
+
 ## [0.4.3-beta] - 2026-12-29
 
 ### Added
