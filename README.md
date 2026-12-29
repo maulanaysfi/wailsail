@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#development">Development</a> ·
-  <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -21,14 +21,24 @@
 
 **`wailsail`** connects straight to your Kubernetes clusters via `k8s.io/client-go` using your existing kubeconfigs—no proxy server or Electron bundle required.
 
+## Screenshots
+
+| Overview — Health | Overview — Resources |
+| :---: | :---: |
+| ![Overview Health showing cluster health cards and recent warning events](img/overview-health.png) | ![Overview Resources showing cluster usage, allocation, node summary, and namespace workloads](img/overview-resource.png) |
+
+| Detail Drawer — Split View | Detail Drawer — Multi-Tab Full View |
+| :---: | :---: |
+| ![Service detail drawer in split view alongside the resource table](img/detaildrawer-half.png) | ![StorageClass detail drawer open in full-page multi-tab mode](img/detaildrawer-full-tab%20support.png) |
+
 ## Highlights
 
-- **Multi-Cluster & Custom Kubeconfigs** — Merges `~/.kube/config`, `$KUBECONFIG`, and custom files/folders, remembers per-context namespaces, and monitors live cluster health.
-- **Discovery-Driven Browser & Helm Releases** — Automatically discovers built-in and custom resources (`CRDs`) plus in-cluster **Helm Releases** (revision history, User/Merged values inspection, live Values edit → Upgrade, Rollback, rendered Manifest, and Uninstall) in a resizable, pinnable sidebar.
-- **Live Watch Tables** — Streams `meta.k8s.io/v1` tables with batched updates, draggable/resizable columns, live Pod CPU & memory usage meters, and one-click `Jump to Owner`.
-- **Detail Drawer & Neat YAML** — Inspect metadata, resource specs, masked/uncensorable `Secret` & `ConfigMap` data pairs, container meters, conditions, live paginated workload/Service/Node `Pods` tables, and events—or view/edit syntax-highlighted YAML with optional **Neat** cleanup and Server-Side Apply.
-- **Persistent Logs & Container Shell Dock** — Follow selectable container logs (with high-contrast timestamps, filtering, and aggregated color-coded workload logs across `Deployment`/`StatefulSet`/`DaemonSet`/`ReplicaSet`/`Job`/`CronJob` Pods) and open interactive `@xterm/xterm` shells side-by-side in a persistent bottom dock.
-- **Port Forwarding & Preferences** — Forward Pod or Service ports to `127.0.0.1`, switch Light/Dark/System themes, and scale the UI (`50%`–`150%`).
+- **Cluster Overview (`Health` & `Resources`)**. Track health across Nodes, workloads, storage, optional `cert-manager.io` / `argoproj.io` / `Helm` releases, and recent warnings/restarts alongside cluster CPU, memory, pod allocation, and per-namespace usage.
+- **Multi-Cluster & Custom Kubeconfigs**. Merges `~/.kube/config`, `$KUBECONFIG`, and custom files or folders, remembers per-context namespaces, and monitors live connection health.
+- **Discovery-Driven Sidebar & Helm Releases**. Automatically discovers built-in and custom resources (`CRDs`), groups low-frequency native plumbing under `System`, and manages in-cluster **Helm Releases** (revision history, User/Merged values, live drift `Sync Status`, Values edit → Upgrade, Sync, Rollback, rendered Manifest, and Uninstall).
+- **Live Watch Tables & Node Actions**. Streams `meta.k8s.io/v1` tables with batched updates, draggable/resizable columns, live Pod and Node CPU/memory usage meters, boolean & `HTTPRoute` `Accepted`/`Resolved` columns, and Node `Cordon`/`Uncordon`/`Drain` (with options modal).
+- **Detail Drawer & Neat YAML**. Inspect metadata (with label copy buttons and 3-line collapse), YAML-like indented specs for `HTTPRoute`, `Ingress`, and CRDs, `Resolved Services`/`Resolved Pods`, masked `Secret`/`ConfigMap` pairs, conditions, and events—in split view or full-page tabs with **Neat** YAML cleanup and Server-Side Apply.
+- **Logs, Shell & Port Forwarding**. Follow container or aggregated workload logs, open interactive `@xterm/xterm` shells in a persistent bottom dock (with clean EOF termination and context-switch prompt), forward Pod/Service ports to `127.0.0.1`, and customize Light/Dark/System themes and UI scale (`50%`–`150%`).
 
 ## Installation
 
@@ -51,9 +61,31 @@ Get-FileHash .\wailsail-<version>-windows-amd64.exe -Algorithm SHA256
 
 ### Build from Source
 
-Requires **Go 1.26+**, **Node.js & npm**, **[Wails v3 CLI](https://v3.wails.io/)** (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0`), and on Linux **GTK4 + WebKitGTK 6.0** (`libgtk-4-dev libwebkitgtk-6.0-dev` on Debian/Ubuntu, `gtk4 webkitgtk-6.0` on Arch, `gtk4-devel webkitgtk6.0-devel` on Fedora).
+Requires **Go 1.26+**, **Node.js & npm**, and the **[Wails v3 CLI](https://v3.wails.io/)**.
+
+On Linux, CGO build dependencies for **GTK4** and **WebKitGTK 6.0** are also required:
 
 ```bash
+# Ubuntu / Debian
+sudo apt install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+# Arch Linux
+sudo pacman -S --needed gcc pkgconf gtk4 webkitgtk-6.0
+
+# Fedora
+sudo dnf install -y gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+```
+
+Verify your toolchain, clone the repository, and build:
+
+```bash
+go version
+node --version
+npm --version
+wails3 version
+
+git clone https://github.com/maulanaysfi/wailsail.git
+cd wailsail
 ./scripts/build.sh
 ```
 
@@ -73,9 +105,3 @@ wails3 dev
 ```
 
 See [AGENTS.md](AGENTS.md) for architecture and service contracts, and [RELEASE.md](RELEASE.md) for versioning and release steps.
-
-## Keyboard Shortcuts
-
-- `Esc` — Discard active YAML edits, or close open dialogs and the detail drawer
-- `Ctrl/Cmd + S` — Apply changes while editing resource YAML
-- `Tab` — Insert 2 spaces while editing resource YAML
