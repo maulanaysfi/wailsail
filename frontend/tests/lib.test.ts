@@ -33,11 +33,13 @@ import {
 import {
   buildContainersList,
   buildControlledPodsPlan,
+  buildGenericObjectSections,
   buildHttpRouteSections,
   buildIngressSections,
   buildSelectorEntries,
   buildSpecRows,
   extractHttpRouteResolvedServices,
+  extractIngressResolvedServices,
   filterControlledPods,
   podSummaryColumns,
   unreadyWorkloadCells,
@@ -218,14 +220,14 @@ test("specs helpers extract Service, Deployment, and Pod container summaries", (
   assert.equal(byLabel.get("Paused")?.value, "Yes");
   assert.equal(byLabel.get("Progress deadline")?.value, "600s");
   assert.equal(byLabel.get("Service account")?.value, "web-sa");
-  assert.equal(byLabel.get("Node selector")?.value, "disktype=ssd, zone=us-east-1a");
+  assert.equal(byLabel.get("Node selector")?.value, "disktype=ssd\nzone=us-east-1a");
   assert.match(byLabel.get("Tolerations")?.value ?? "", /dedicated=web:NoSchedule/);
   assert.match(byLabel.get("Tolerations")?.value ?? "", /300s/);
   assert.match(byLabel.get("Affinity")?.value ?? "", /node required: arch In \(amd64\)/);
   assert.match(byLabel.get("Affinity")?.value ?? "", /anti-pod preferred\(100\)/);
   assert.match(byLabel.get("Topology spread")?.value ?? "", /maxSkew=1 topology\.kubernetes\.io\/zone/);
   assert.equal(byLabel.get("Security context")?.value, "runAsNonRoot=true, fsGroup=1000, seccomp=RuntimeDefault");
-  assert.equal(byLabel.get("Volumes")?.value, "cfg (cm:app-cfg), tmp (emptyDir)");
+  assert.equal(byLabel.get("Volumes")?.value, "cfg (cm:app-cfg)\ntmp (emptyDir)");
   assert.equal(byLabel.get("Host access")?.tone, "warn");
 });
 
@@ -717,11 +719,54 @@ test("buildHttpRouteSections and extractHttpRouteResolvedServices parse HTTPRout
   );
   assert.equal(sections[0].entries[0].name, "edge-gw");
   assert.ok(sections[0].entries[0].fields.some((f) => f.key === "sectionName" && f.value === "https"));
+  // Array list items use inline `-` marker (listItem: true) rather than `#1`.
+  const rulesBackend = sections[2].entries[0].fields.find((f) => f.key === "backendRefs");
+  assert.ok(rulesBackend?.children?.[0]?.listItem);
+  assert.equal(rulesBackend?.children?.[0]?.key, "");
+
+  const gwSections = buildGenericObjectSections({
+    spec: {
+      gatewayClassName: "cilium",
+      listeners: [{ name: "https", port: 443, protocol: "HTTPS" }],
+    },
+    status: {
+      addresses: [{ type: "IPAddress", value: "10.0.0.5" }],
+    },
+  });
+  assert.deepEqual(
+    gwSections.map((s) => s.title),
+    ["Spec", "Listeners", "Status / Addresses"],
+  );
+  assert.equal(gwSections[1].entries[0].name, "https");
 
   const svcs = extractHttpRouteResolvedServices(route, "prod");
   assert.equal(svcs.length, 2);
   assert.deepEqual(svcs[0], { key: "prod/web:80", name: "web", namespace: "prod", port: "80", weight: "90" });
   assert.deepEqual(svcs[1], { key: "canary/web-canary:8080", name: "web-canary", namespace: "canary", port: "8080", weight: "10" });
+
+  const ingSvcs = extractIngressResolvedServices(
+    {
+      spec: {
+        defaultBackend: { service: { name: "fallback", port: { number: 80 } } },
+        rules: [
+          {
+            host: "app.example.com",
+            http: {
+              paths: [
+                { path: "/", backend: { service: { name: "web", port: { name: "http" } } } },
+                { path: "/api", backend: { service: { name: "web", port: { name: "http" } } } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    "prod",
+  );
+  assert.deepEqual(ingSvcs, [
+    { key: "prod/fallback:80", name: "fallback", namespace: "prod", port: "80", weight: "—" },
+    { key: "prod/web:http", name: "web", namespace: "prod", port: "http", weight: "—" },
+  ]);
 });
 
 test("groupResources moves Gateway API and Cilium network policies into Network and hides missing CRDs", () => {
@@ -742,6 +787,33 @@ test("groupResources moves Gateway API and Cilium network policies into Network 
     cilium.items.map((r) => r.kind),
     ["CiliumNetworkPolicy"],
   );
+});
+
+test("groupResources puts CSI* in Storage, CSR in Access, and remaining native kinds in System", () => {
+  const groups = groupResources([
+    { group: "storage.k8s.io", version: "v1", resource: "csidrivers", kind: "CSIDriver", namespaced: false },
+    { group: "certificates.k8s.io", version: "v1", resource: "certificatesigningrequests", kind: "CertificateSigningRequest", namespaced: false },
+    { group: "apps", version: "v1", resource: "controllerrevisions", kind: "ControllerRevision", namespaced: true },
+    { group: "coordination.k8s.io", version: "v1", resource: "leases", kind: "Lease", namespaced: true },
+    { group: "node.k8s.io", version: "v1", resource: "runtimeclasses", kind: "RuntimeClass", namespaced: false },
+    { group: "apiregistration.k8s.io", version: "v1", resource: "apiservices", kind: "APIService", namespaced: false },
+    { group: "admissionregistration.k8s.io", version: "v1", resource: "validatingwebhookconfigurations", kind: "ValidatingWebhookConfiguration", namespaced: false },
+    { group: "admissionregistration.k8s.io", version: "v1", resource: "mutatingwebhookconfigurations", kind: "MutatingWebhookConfiguration", namespaced: false },
+  ]);
+  assert.deepEqual(
+    groups.map((g) => g.name),
+    ["Storage", "Access", "System"],
+  );
+  assert.deepEqual(groups[0].items.map((r) => r.kind), ["CSIDriver"]);
+  assert.deepEqual(groups[1].items.map((r) => r.kind), ["CertificateSigningRequest"]);
+  assert.deepEqual(groups[2].items.map((r) => r.kind), [
+    "APIService",
+    "ControllerRevision",
+    "Lease",
+    "MutatingWebhookConfiguration",
+    "RuntimeClass",
+    "ValidatingWebhookConfiguration",
+  ]);
 });
 
 test("buildIngressSections and disconnected buildResourceMeter behave as expected", () => {

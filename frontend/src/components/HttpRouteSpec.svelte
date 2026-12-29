@@ -18,7 +18,46 @@
 {#snippet renderFields(fields: HttpRouteField[])}
   <div class="hr-indent">
     {#each fields as f, idx (`${f.key}:${idx}`)}
-      {#if f.children && f.children.length > 0}
+      {#if f.listItem && f.children && f.children.length > 0}
+        {@const first = f.children[0]}
+        {@const rest = f.children.slice(1)}
+        <div class="hr-list-item">
+          <span class="hr-dash">-</span>
+          <div class="hr-list-body">
+            {#if first.children && first.children.length > 0}
+              <div class="hr-node">
+                <div class="hr-key">{first.key}:</div>
+                {@render renderFields(first.children)}
+              </div>
+            {:else}
+              <div class="hr-leaf">
+                {#if first.key}<span class="hr-key">{first.key}:</span>{/if}
+                <span class={`val-text ${first.mono ? "mono " : ""}${first.tone ? `tone-${first.tone}` : ""}`}>{first.value}</span>
+              </div>
+            {/if}
+            {#if rest.length > 0}
+              {#each rest as rf, rIdx (`${rf.key}:${rIdx}`)}
+                {#if rf.children && rf.children.length > 0}
+                  <div class="hr-node">
+                    <div class="hr-key">{rf.key}:</div>
+                    {@render renderFields(rf.children)}
+                  </div>
+                {:else}
+                  <div class="hr-leaf">
+                    <span class="hr-key">{rf.key}:</span>
+                    <span class={`val-text ${rf.mono ? "mono " : ""}${rf.tone ? `tone-${rf.tone}` : ""}`}>{rf.value}</span>
+                  </div>
+                {/if}
+              {/each}
+            {/if}
+          </div>
+        </div>
+      {:else if f.listItem}
+        <div class="hr-leaf">
+          <span class="hr-dash">-</span>
+          <span class={`val-text ${f.mono ? "mono " : ""}${f.tone ? `tone-${f.tone}` : ""}`}>{f.value}</span>
+        </div>
+      {:else if f.children && f.children.length > 0}
         <div class="hr-node">
           <div class="hr-key">{f.key}:</div>
           {@render renderFields(f.children)}
@@ -126,6 +165,25 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+  .hr-list-item {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .hr-list-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    flex: 1;
+    min-width: 0;
+  }
+  .hr-dash {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    flex-shrink: 0;
   }
   .hr-leaf {
     display: flex;

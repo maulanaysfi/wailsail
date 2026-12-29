@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.3-beta] - 2026-12-29
+
+### Added
+- **Application Log File (`internal/settings/applog.go`, `main.go`, `store.svelte.ts`)**: Wrote application logs to `<UserConfigDir>/wailsail/wailsail.log` (same directory as `settings.json`), rotating to `wailsail.log.1` at 5 MiB, mirroring output to stderr, and bridging frontend `warn`/`error` toasts via `Settings.Log`.
+
+### Fixed
+- **Blank App Log on Windows GUI Builds (`internal/settings/applog.go`, `main.go`)**: Replaced `io.MultiWriter(os.Stderr, f)` (which stopped before writing to `wailsail.log` when `os.Stderr` had no valid handle on Windows GUI builds) with a best-effort writer that always writes to the log file, and passed the same writer to Wails' `slog.Logger`.
+- **Windows WebView2 User Data Path (`main.go`)**: Set `Windows.WebviewUserDataPath` to the `wailsail` config directory so `EBWebView` is stored alongside `settings.json` and `wailsail.log` instead of under a binary-named directory.
+- **Page Tab Reload on Switch (`App.svelte`)**: Kept all open `pageTabs` mounted (hiding inactive tabs with `display: none`) so switching between tabs preserves loaded data, expanded sections, drafts, and scroll position without refetching.
+
+### Added
+- **Ingress Resolved Services & Resolved Pods (`internal/kube/service.go`, `DetailDrawer.svelte`, `specs.ts`)**: Added `Resolved Services` and `Resolved Pods` sections to `Ingress` `DetailDrawer`, reusing the shared backend service-to-pod resolver and double-click navigation.
+- **DetailDrawer Label Copy Buttons & 3-Line Collapse (`DetailDrawer.svelte`)**: Added a copy icon button inside every label chip (copying `key=value`) and capped label chips to 3 lines with a `Show more` / `Show less` toggle when overflowing.
+
+### Fixed
+- **Resolved Services Heading (`DetailDrawer.svelte`)**: Renamed `Resolved Service` section heading to `Resolved Services`.
+- **Duplicate Selectors on Tree-Rendered Objects (`DetailDrawer.svelte`)**: Removed the duplicate selector chip grid below `HttpRouteSpec` so `NetworkPolicy` and other tree-rendered objects show selectors only once in the YAML-like tree.
+
+### Changed
+- **Sidebar Native Resource Grouping (`resources.ts`)**: Placed `CSIDriver`, `CSINode`, and `CSIStorageCapacity` under `Storage`, `CertificateSigningRequest` under `Access`, and grouped `APIService`, `ValidatingWebhookConfiguration`, `MutatingWebhookConfiguration`, and all remaining native Kubernetes API kinds (e.g. `ControllerRevision`, `Lease`, `RuntimeClass`, `FlowSchema`, `PriorityLevelConfiguration`) under a collapsed-by-default `System` section.
+- **YAML-Like Spec Tree for All CRDs & Newline List Values (`HttpRouteSpec.svelte`, `DetailDrawer.svelte`, `specs.ts`, `crdSpecs.ts`)**: Extended the indented spec & status tree (`buildGenericObjectSections`) to all non-curated objects and CRDs (such as `Gateway`, `GatewayClass`, `Cilium*`, etc.), rendered array list items with an inline `-` prefix (no `#1` newline header), and switched comma-separated array lists in curated summary rows to one item per line (`\n`).
+
+### Fixed
+- **Helm Release Health Drift (`internal/kube/overview.go`)**: Treated `Desynced` deployed Helm releases as unhealthy on `Overview / Health` by checking latest-release manifests (cached by `ResourceVersion` and pruned automatically) against live cluster state with bounded concurrency.
+
 ## [0.4.2-beta] - 2026-12-23
 
 ### Added

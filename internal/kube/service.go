@@ -47,6 +47,7 @@ type Service struct {
 	overviewMu  sync.Mutex
 	crdCache    map[*Clients]map[schema.GroupKind]crdCacheEntry
 	healthCache map[*Clients]healthSnapshot
+	helmCache   map[*Clients]map[string]cachedHelmManifest
 }
 
 // NewService builds a KubeService.
@@ -322,6 +323,8 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 		services = s.listPodServices(c, namespace, obj.GetLabels())
 	} else if ref.Group == "gateway.networking.k8s.io" && ref.Kind == "HTTPRoute" && c.Typed != nil {
 		resolvedPods = s.listHTTPRouteResolvedPods(c, namespace, clean.Object)
+	} else if ref.Group == "networking.k8s.io" && ref.Kind == "Ingress" && c.Typed != nil {
+		resolvedPods = s.listIngressResolvedPods(c, namespace, clean.Object)
 	}
 	return ObjectDetail{
 		Object:           clean.Object,
@@ -335,13 +338,14 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 	}, nil
 }
 
+type resolvedSvcKey struct{ ns, name string }
+
 func (s *Service) listHTTPRouteResolvedPods(c *Clients, defaultNS string, routeObj map[string]any) []Row {
 	rules, _, _ := unstructured.NestedSlice(routeObj, "spec", "rules")
 	if len(rules) == 0 {
 		return nil
 	}
-	type svcKey struct{ ns, name string }
-	svcSet := map[svcKey]struct{}{}
+	svcSet := map[resolvedSvcKey]struct{}{}
 	for _, rr := range rules {
 		rm, ok := rr.(map[string]any)
 		if !ok {
@@ -367,10 +371,42 @@ func (s *Service) listHTTPRouteResolvedPods(c *Clients, defaultNS string, routeO
 				ns = defaultNS
 			}
 			if name != "" && ns != "" {
-				svcSet[svcKey{ns, name}] = struct{}{}
+				svcSet[resolvedSvcKey{ns, name}] = struct{}{}
 			}
 		}
 	}
+	return s.resolvePodsForServices(c, svcSet)
+}
+
+func (s *Service) listIngressResolvedPods(c *Clients, defaultNS string, ingObj map[string]any) []Row {
+	if defaultNS == "" {
+		return nil
+	}
+	svcSet := map[resolvedSvcKey]struct{}{}
+	if name, ok, _ := unstructured.NestedString(ingObj, "spec", "defaultBackend", "service", "name"); ok && name != "" {
+		svcSet[resolvedSvcKey{defaultNS, name}] = struct{}{}
+	}
+	rules, _, _ := unstructured.NestedSlice(ingObj, "spec", "rules")
+	for _, rr := range rules {
+		rm, ok := rr.(map[string]any)
+		if !ok {
+			continue
+		}
+		paths, _, _ := unstructured.NestedSlice(rm, "http", "paths")
+		for _, pp := range paths {
+			pm, ok := pp.(map[string]any)
+			if !ok {
+				continue
+			}
+			if name, ok, _ := unstructured.NestedString(pm, "backend", "service", "name"); ok && name != "" {
+				svcSet[resolvedSvcKey{defaultNS, name}] = struct{}{}
+			}
+		}
+	}
+	return s.resolvePodsForServices(c, svcSet)
+}
+
+func (s *Service) resolvePodsForServices(c *Clients, svcSet map[resolvedSvcKey]struct{}) []Row {
 	if len(svcSet) == 0 {
 		return nil
 	}

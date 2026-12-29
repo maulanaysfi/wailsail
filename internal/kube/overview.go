@@ -122,6 +122,11 @@ type crdCacheEntry struct {
 	checkedAt time.Time
 }
 
+type cachedHelmManifest struct {
+	rv       string
+	manifest string
+}
+
 type healthSnapshot struct {
 	fetchedAt time.Time
 	maxHours  int
@@ -260,7 +265,7 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	}()
 	go func() {
 		defer wg.Done()
-		helmCard, hasHelm = fetchHelmHealthSummary(ctx, c)
+		helmCard, hasHelm = s.fetchHelmHealthSummary(ctx, c)
 	}()
 
 	if gvr, ok := s.lookupOptionalCRD(c, schema.GroupKind{Group: "cert-manager.io", Kind: "Certificate"}, now); ok {
@@ -311,7 +316,7 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 	}
 }
 
-func fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) {
+func (s *Service) fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) {
 	// Fetch metadata only to avoid downloading full gzipped Helm chart payloads on every refresh.
 	if raw, err := c.Typed.CoreV1().RESTClient().Get().
 		AbsPath("/api/v1/secrets").
@@ -320,8 +325,12 @@ func fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) 
 		DoRaw(ctx); err == nil {
 		var metaList metav1.PartialObjectMetadataList
 		if json.Unmarshal(raw, &metaList) == nil {
-			if card, ok := summarizeHelmHealthMeta(&metaList); ok {
-				return card, card.Total > 0
+			if latest, ok := latestHelmMeta(&metaList); ok {
+				if len(latest) == 0 {
+					return HealthCard{}, false
+				}
+				syncByKey := s.checkLatestHelmSync(ctx, c, latest)
+				return summarizeHelmLatestMeta(latest, syncByKey), true
 			}
 		}
 	}
@@ -329,45 +338,152 @@ func fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) 
 	if err != nil {
 		return HealthCard{}, false
 	}
-	return summarizeHelmHealth(secrets)
+	return summarizeHelmHealthWithSync(ctx, c, secrets)
 }
 
-func summarizeHelmHealthMeta(list *metav1.PartialObjectMetadataList) (HealthCard, bool) {
+type helmMetaRev struct {
+	namespace  string
+	secretName string
+	rv         string
+	version    int
+	status     string
+}
+
+func latestHelmMeta(list *metav1.PartialObjectMetadataList) (map[string]helmMetaRev, bool) {
 	if list == nil {
-		return HealthCard{}, false
+		return nil, false
 	}
-	if len(list.Items) == 0 {
-		return HealthCard{}, true
-	}
-	type revInfo struct {
-		version int
-		status  string
-	}
-	latest := make(map[string]revInfo)
+	latest := make(map[string]helmMetaRev)
 	for i := range list.Items {
 		m := &list.Items[i]
 		name := m.Labels["name"]
 		verStr := m.Labels["version"]
 		status := m.Labels["status"]
 		if name == "" || verStr == "" || status == "" {
-			return HealthCard{}, false
+			return nil, false
 		}
 		ver, err := strconv.Atoi(verStr)
 		if err != nil {
-			return HealthCard{}, false
+			return nil, false
 		}
 		key := m.Namespace + "/" + name
 		if prev, exists := latest[key]; !exists || ver > prev.version {
-			latest[key] = revInfo{version: ver, status: status}
+			latest[key] = helmMetaRev{
+				namespace:  m.Namespace,
+				secretName: m.Name,
+				rv:         m.ResourceVersion,
+				version:    ver,
+				status:     status,
+			}
 		}
 	}
+	return latest, true
+}
+
+func (s *Service) checkLatestHelmSync(ctx context.Context, c *Clients, latest map[string]helmMetaRev) map[string]string {
+	syncByKey := make(map[string]string, len(latest))
+	if c == nil || c.Dynamic == nil || len(latest) == 0 {
+		return syncByKey
+	}
+	var mu sync.Mutex
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for key, metaRev := range latest {
+		if !strings.EqualFold(metaRev.status, "deployed") {
+			continue
+		}
+		wg.Add(1)
+		go func(k string, mr helmMetaRev) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			manifest, ok := s.getCachedHelmManifest(ctx, c, k, mr)
+			if !ok {
+				return
+			}
+			st := computeHelmResourceStatus(ctx, c, mr.namespace, manifest)
+			mu.Lock()
+			syncByKey[k] = st.SyncStatus
+			mu.Unlock()
+		}(key, metaRev)
+	}
+	wg.Wait()
+
+	// Prune cache entries for releases no longer present.
+	s.overviewMu.Lock()
+	if byKey := s.helmCache[c]; byKey != nil {
+		for k := range byKey {
+			if _, ok := latest[k]; !ok {
+				delete(byKey, k)
+			}
+		}
+	}
+	s.overviewMu.Unlock()
+	return syncByKey
+}
+
+func (s *Service) getCachedHelmManifest(ctx context.Context, c *Clients, key string, mr helmMetaRev) (string, bool) {
+	if mr.rv != "" {
+		s.overviewMu.Lock()
+		if entry, ok := s.helmCache[c][key]; ok && entry.rv == mr.rv {
+			s.overviewMu.Unlock()
+			return entry.manifest, true
+		}
+		s.overviewMu.Unlock()
+	}
+	sec, err := c.Typed.CoreV1().Secrets(mr.namespace).Get(ctx, mr.secretName, metav1.GetOptions{})
+	if err != nil {
+		return "", false
+	}
+	raw := sec.Data["release"]
+	if len(raw) == 0 {
+		return "", false
+	}
+	rel, err := decodeHelmReleaseData(raw)
+	if err != nil {
+		return "", false
+	}
+	rv := sec.ResourceVersion
+	if rv == "" {
+		rv = mr.rv
+	}
+	if rv != "" {
+		s.overviewMu.Lock()
+		if s.helmCache == nil {
+			s.helmCache = map[*Clients]map[string]cachedHelmManifest{}
+		}
+		if s.helmCache[c] == nil {
+			s.helmCache[c] = map[string]cachedHelmManifest{}
+		}
+		s.helmCache[c][key] = cachedHelmManifest{rv: rv, manifest: rel.Manifest}
+		s.overviewMu.Unlock()
+	}
+	return rel.Manifest, true
+}
+
+func summarizeHelmLatestMeta(latest map[string]helmMetaRev, syncByKey map[string]string) HealthCard {
 	healthy := 0
-	for _, r := range latest {
-		if strings.EqualFold(r.status, "deployed") {
+	for key, r := range latest {
+		if strings.EqualFold(r.status, "deployed") && !strings.EqualFold(syncByKey[key], "Desynced") {
 			healthy++
 		}
 	}
-	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(latest)), true
+	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(latest))
+}
+
+func summarizeHelmHealthMeta(list *metav1.PartialObjectMetadataList) (HealthCard, bool) {
+	latest, ok := latestHelmMeta(list)
+	if !ok {
+		return HealthCard{}, false
+	}
+	if len(latest) == 0 {
+		return HealthCard{}, true
+	}
+	return summarizeHelmLatestMeta(latest, nil), true
 }
 
 func makeHealthCard(id, subtitle, title, targetKind, verb, singular, plural string, healthy, total int) HealthCard {
@@ -577,17 +693,74 @@ func summarizeArgoHealth(list *unstructured.UnstructuredList) HealthCard {
 	return makeHealthCard("argo-apps", "argoproj.io", "Applications", "argoproj.io/Application", "healthy", "application", "applications", healthy, len(list.Items))
 }
 
-func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
+func summarizeHelmHealthWithSync(ctx context.Context, c *Clients, secrets *corev1.SecretList) (HealthCard, bool) {
 	if secrets == nil || len(secrets.Items) == 0 {
 		return HealthCard{}, false
 	}
 	tracker := newHelmTracker()
+	latestManifest := map[string]struct {
+		ns       string
+		version  int
+		manifest string
+	}{}
 	for i := range secrets.Items {
-		tracker.putSecret(&secrets.Items[i])
+		sec := &secrets.Items[i]
+		raw := sec.Data["release"]
+		if len(raw) == 0 {
+			continue
+		}
+		rel, err := decodeHelmReleaseData(raw)
+		if err != nil || rel.Name == "" {
+			continue
+		}
+		ns := rel.Namespace
+		if ns == "" {
+			ns = sec.Namespace
+		}
+		key := ns + "/" + rel.Name
+		tracker.putSecret(sec)
+		if prev, ok := latestManifest[key]; !ok || rel.Version > prev.version {
+			latestManifest[key] = struct {
+				ns       string
+				version  int
+				manifest string
+			}{ns: ns, version: rel.Version, manifest: rel.Manifest}
+		}
 	}
 	rows := tracker.allLatestRows()
 	if len(rows) == 0 {
 		return HealthCard{}, false
+	}
+	syncByKey := map[string]string{}
+	if c != nil && c.Dynamic != nil {
+		var mu sync.Mutex
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for _, r := range rows {
+			status := ""
+			if len(r.Cells) > 2 {
+				status = r.Cells[2]
+			}
+			lm, ok := latestManifest[r.Key]
+			if !ok || !strings.EqualFold(status, "deployed") {
+				continue
+			}
+			wg.Add(1)
+			go func(k, ns, manifest string) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				st := computeHelmResourceStatus(ctx, c, ns, manifest)
+				mu.Lock()
+				syncByKey[k] = st.SyncStatus
+				mu.Unlock()
+			}(r.Key, lm.ns, lm.manifest)
+		}
+		wg.Wait()
 	}
 	healthy := 0
 	for _, r := range rows {
@@ -595,11 +768,15 @@ func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
 		if len(r.Cells) > 2 {
 			status = r.Cells[2]
 		}
-		if strings.EqualFold(status, "deployed") {
+		if strings.EqualFold(status, "deployed") && !strings.EqualFold(syncByKey[r.Key], "Desynced") {
 			healthy++
 		}
 	}
 	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(rows)), true
+}
+
+func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
+	return summarizeHelmHealthWithSync(context.Background(), nil, secrets)
 }
 
 func collectOverviewEvents(events *corev1.EventList, pods *corev1.PodList, cutoff time.Time) []OverviewEvent {

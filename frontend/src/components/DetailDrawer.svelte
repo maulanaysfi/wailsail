@@ -21,10 +21,12 @@
   import {
     buildContainersList,
     buildControlledPodsPlan,
+    buildGenericObjectSections,
     buildHttpRouteSections,
     buildIngressSections,
     buildSpecRows,
     extractHttpRouteResolvedServices,
+    extractIngressResolvedServices,
   } from "../lib/specs";
   import { startPointerDrag } from "../lib/dom";
   import { kindKey, ownerJumpKinds, restartableKinds, scalableKinds, workloadLogKinds } from "../lib/resources";
@@ -82,7 +84,45 @@
   let error = $state("");
   let width = $state(defaultDrawerWidth());
   let expandedMeta = $state<Record<string, boolean>>({});
+  let labelsExpanded = $state(false);
+  let labelsOverflow = $state(false);
   let copiedId = $state("");
+
+  const curatedSpecKinds = new Set([
+    "Pod",
+    "Deployment",
+    "StatefulSet",
+    "DaemonSet",
+    "ReplicaSet",
+    "Job",
+    "CronJob",
+    "Service",
+    "Node",
+    "PersistentVolumeClaim",
+    "PersistentVolume",
+    "ConfigMap",
+    "Secret",
+    "CustomResourceDefinition",
+  ]);
+
+  function detectLabelsOverflow(el: HTMLElement, _key: string) {
+    const measure = () => {
+      if (labelsExpanded) return;
+      const over = el.scrollHeight > el.clientHeight + 1;
+      if (labelsOverflow !== over) labelsOverflow = over;
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    requestAnimationFrame(measure);
+    return {
+      update(_nextKey: string) {
+        requestAnimationFrame(measure);
+      },
+      destroy() {
+        ro?.disconnect();
+      },
+    };
+  }
 
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
@@ -91,10 +131,23 @@
   const isHttpRoute = $derived(kk === "gateway.networking.k8s.io/HTTPRoute");
   const isIngress = $derived(kk === "networking.k8s.io/Ingress");
   const isHelmRelease = $derived(kk === "helm.sh/Release");
+  const useTreeSpec = $derived(isHttpRoute || isIngress || (!isHelmRelease && !curatedSpecKinds.has(sel.type.kind)));
   const httpRouteSections = $derived(
-    isHttpRoute ? buildHttpRouteSections(obj) : isIngress ? buildIngressSections(obj) : [],
+    isHttpRoute
+      ? buildHttpRouteSections(obj)
+      : isIngress
+        ? buildIngressSections(obj)
+        : useTreeSpec
+          ? buildGenericObjectSections(obj)
+          : [],
   );
-  const httpRouteServices = $derived(isHttpRoute ? extractHttpRouteResolvedServices(obj, sel.namespace) : []);
+  const httpRouteServices = $derived(
+    isHttpRoute
+      ? extractHttpRouteResolvedServices(obj, sel.namespace)
+      : isIngress
+        ? extractIngressResolvedServices(obj, sel.namespace)
+        : [],
+  );
   const podResourceType = $derived(
     app.resources.find((x) => kindKey(x) === "/Pod") ?? {
       group: "",
@@ -257,6 +310,8 @@
       neatYaml = "";
       draft = "";
       expandedMeta = {};
+      labelsExpanded = false;
+      labelsOverflow = false;
       load();
     });
   });
@@ -796,26 +851,40 @@
               {#if labels.length === 0}
                 <span class="muted">None</span>
               {:else}
-                <div class="chips">
+                <div
+                  class="chips label-chips"
+                  class:clamped={!labelsExpanded}
+                  use:detectLabelsOverflow={`${selResetKey}:${labels.length}`}
+                >
                   {#each labels as [k, v] (k)}
                     {@const ek = `lbl:${k}`}
                     {@const long = v.length > 100}
                     {@const open = !!expandedMeta[ek]}
-                    <span class="chip mono val-text" class:expanded={open}>
-                      <span>{k}=</span><span
-                        class="chip-v"
-                        class:expandable={long}
-                        role={long ? "button" : undefined}
-                        onclick={long ? () => toggleExpand(ek) : undefined}
-                        onkeydown={long ? (e) => e.key === "Enter" && toggleExpand(ek) : undefined}
-                      >{long && !open ? v.slice(0, 100) : v}</span>{#if long}<button
-                          class="ellipsis-btn"
-                          onclick={() => toggleExpand(ek)}
-                          title={open ? "Collapse label value" : "Expand full label value"}
-                        >{open ? " (less)" : "…"}</button>{/if}
+                    <span class="chip label-chip mono val-text" class:expanded={open}>
+                      {@render copyBtn(`${k}=${v}`, `lbl-copy:${k}`, `label ${k}`)}
+                      <span class="chip-body"><span>{k}=</span><span
+                          class="chip-v"
+                          class:expandable={long}
+                          role={long ? "button" : undefined}
+                          onclick={long ? () => toggleExpand(ek) : undefined}
+                          onkeydown={long ? (e) => e.key === "Enter" && toggleExpand(ek) : undefined}
+                        >{long && !open ? v.slice(0, 100) : v}</span>{#if long}<button
+                            class="ellipsis-btn"
+                            onclick={() => toggleExpand(ek)}
+                            title={open ? "Collapse label value" : "Expand full label value"}
+                          >{open ? " (less)" : "…"}</button>{/if}</span>
                     </span>
                   {/each}
                 </div>
+                {#if labelsOverflow || labelsExpanded}
+                  <button
+                    type="button"
+                    class="labels-toggle"
+                    aria-expanded={labelsExpanded}
+                    onclick={() => (labelsExpanded = !labelsExpanded)}
+                    title={labelsExpanded ? "Show fewer labels" : "Show all labels"}
+                  >{labelsExpanded ? "Show less" : "Show more"}</button>
+                {/if}
               {/if}
             </dd>
             <dt>Annotations</dt>
@@ -852,7 +921,7 @@
           </dl>
         </section>
 
-        {#if (isHttpRoute || isIngress) && httpRouteSections.length > 0}
+        {#if useTreeSpec && httpRouteSections.length > 0}
           <section class="section">
             <h4>Specification &amp; status</h4>
             <HttpRouteSpec sections={httpRouteSections} resetKey={selResetKey} />
@@ -1029,9 +1098,9 @@
 
         {/if}
 
-        {#if isHttpRoute}
+        {#if isHttpRoute || isIngress}
           <section class="section">
-            <h4>Resolved Service ({httpRouteServices.length})</h4>
+            <h4>Resolved Services ({httpRouteServices.length})</h4>
             {#if httpRouteServices.length === 0}
               <p class="muted empty-inline">No resolved services.</p>
             {:else}
@@ -1364,6 +1433,17 @@
     word-break: break-word;
     min-width: 0;
   }
+  .overview :global(.kv-grid dd.val-text),
+  .overview :global(.kv-grid dd .val-text) {
+    white-space: pre-line;
+  }
+  .overview :global(.kv-grid dd.chips),
+  .overview :global(.kv-grid dd .chips),
+  .overview :global(.kv-grid dd .chip),
+  .overview :global(.kv-grid dd .ann-list),
+  .overview :global(.kv-grid dd .val-copy) {
+    white-space: normal;
+  }
   .overview :global(.mono) {
     font-family: var(--mono);
     font-size: 12px;
@@ -1375,6 +1455,27 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
+  }
+  .label-chips.clamped {
+    max-height: 76px;
+    overflow: hidden;
+  }
+  .labels-toggle {
+    all: unset;
+    cursor: pointer;
+    display: inline-block;
+    margin-top: var(--space-1);
+    font-size: 11.5px;
+    color: var(--accent);
+  }
+  .labels-toggle:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .labels-toggle:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius);
   }
   .chip {
     display: inline-block;
@@ -1388,6 +1489,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .label-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 3px;
+  }
+  .label-chip .chip-body {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .label-chip.expanded .chip-body {
+    white-space: normal;
+  }
+  .label-chip :global(.copy-btn) {
+    width: 14px;
+    height: 14px;
+  }
+  .label-chip :global(.copy-btn svg) {
+    width: 10px;
+    height: 10px;
   }
   .chip.expanded {
     white-space: normal;

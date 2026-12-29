@@ -3,6 +3,9 @@ package main
 import (
 	"embed"
 	"log"
+	"log/slog"
+	"path/filepath"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -36,6 +39,15 @@ func main() {
 		log.Fatal(err)
 	}
 
+	var appLogger *slog.Logger
+	if logCloser, logWriter, logPath, lerr := settings.OpenAppLog(settingsPath); lerr != nil {
+		log.Printf("app log: %v", lerr)
+	} else {
+		defer logCloser.Close()
+		appLogger = slog.New(slog.NewTextHandler(logWriter, nil))
+		log.Printf("wailsail %s started (log: %s)", strings.TrimSpace(appVersion), logPath)
+	}
+
 	settingsSvc := settings.NewServiceWithVersion(settingsPath, appVersion)
 	mgr := kube.NewManager()
 	if st, err := settingsSvc.Get(); err != nil {
@@ -48,6 +60,10 @@ func main() {
 		Name:        "wailsail",
 		Description: "An original Kubernetes desktop client written in Go with Wails v3",
 		Icon:        appIcon,
+		Logger:      appLogger,
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: filepath.Dir(settingsPath),
+		},
 		Services: []application.Service{
 			application.NewService(kube.NewService(mgr, emit)),
 			application.NewService(logs.NewService(mgr, emit)),

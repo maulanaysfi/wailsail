@@ -119,7 +119,7 @@ flowchart LR
 - Resolves `Pod` or `Service` (via selector + ready pod + named/numeric `targetPort`) and listens on `127.0.0.1:<localPort>`, emitting updated `[]Forward` on `wailsail:portforwards`.
 
 ### `internal/settings`
-- `Service`: `Get() (Settings, error)`, `Save(st Settings) error` with atomic temp-file writes to `<UserConfigDir>/wailsail/settings.json`, `DefaultKubeconfig() string`, and `CheckUpdate() (UpdateInfo, error)` (queries GitHub releases against the embedded `scripts/version`, including prereleases when running a prerelease build).
+- `Service`: `Get() (Settings, error)`, `Save(st Settings) error` with atomic temp-file writes to `<UserConfigDir>/wailsail/settings.json`, `DefaultKubeconfig() string`, and `CheckUpdate() (UpdateInfo, error)` (queries GitHub releases against the embedded `scripts/version`, including prereleases when running a prerelease build). `OpenAppLog` writes application logs to `<UserConfigDir>/wailsail/wailsail.log` (5 MiB rotation); `Log(level, message)` appends frontend `warn`/`error` toasts.
 - `Settings` includes `scale` (UI zoom percent: 50/75/100/125/150, default 100, applied via `Window.SetZoom` or CSS `zoom` for `<100%`), `kubeconfigPaths` (default `[<home>/.kube/config]`, applied at startup in `main.go`), `logTimezone` (default `"local"`, formatting Kubernetes log timestamps as `YYYY-MM-DD HH:mm:ss`), `columnOrders`, `columnWidths` (persisted per-resource table column ordering and widths), and `autoCheckUpdates` (default `true`).
 
 ### Frontend conventions
