@@ -368,3 +368,44 @@ spec:
 		t.Fatalf("expected replicas desired 3, live 2 diff, got %+v", diffs)
 	}
 }
+
+func TestHelmTrackerTenPlusRevisionsSelectsLatest(t *testing.T) {
+	// Alphabetical Secret order: v1, v10, v2..v9.
+	versions := []int{1, 10, 2, 3, 4, 5, 6, 7, 8, 9}
+	tracker := newHelmTracker()
+	latestVer := map[string]int{}
+	latestName := map[string]string{}
+
+	for _, v := range versions {
+		status := "superseded"
+		if v == 10 {
+			status = "deployed"
+		}
+		raw, err := encodeHelmReleaseData(sampleHelmRelease(v, status, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: helmSecretName("webapp", v), Namespace: "prod"},
+			Data:       map[string][]byte{"release": raw},
+		}
+		rKey, ver, ok := tracker.putSecret(sec)
+		if !ok || ver != v {
+			t.Fatalf("putSecret(v%d): ok=%v ver=%d", v, ok, ver)
+		}
+		if prev, seen := latestVer[rKey]; !seen || ver > prev {
+			latestVer[rKey] = ver
+			latestName[rKey] = sec.Name
+		}
+	}
+
+	if latestVer["prod/webapp"] != 10 || latestName["prod/webapp"] != helmSecretName("webapp", 10) {
+		t.Fatalf("expected latest v10, got ver=%d secret=%s", latestVer["prod/webapp"], latestName["prod/webapp"])
+	}
+	if row, ok := tracker.setSyncStatus("prod/webapp", 10, "Synced"); !ok || row.Cells[5] != "Synced" {
+		t.Fatalf("setSyncStatus(v10) failed: ok=%v row=%+v", ok, row)
+	}
+	if _, ok := tracker.setSyncStatus("prod/webapp", 9, "Desynced"); ok {
+		t.Fatal("stale v9 sync status must not overwrite v10")
+	}
+}

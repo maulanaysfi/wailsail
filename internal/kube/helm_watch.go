@@ -34,14 +34,14 @@ func newHelmTracker() *helmTracker {
 	}
 }
 
-func (h *helmTracker) putSecret(sec *corev1.Secret) (releaseKey string, ok bool) {
+func (h *helmTracker) putSecret(sec *corev1.Secret) (releaseKey string, version int, ok bool) {
 	raw := sec.Data["release"]
 	if len(raw) == 0 {
-		return "", false
+		return "", 0, false
 	}
 	rel, err := decodeHelmReleaseData(raw)
 	if err != nil || rel.Name == "" {
-		return "", false
+		return "", 0, false
 	}
 	row := helmReleaseRow(rel, sec.Namespace)
 	rKey := row.Key
@@ -61,7 +61,7 @@ func (h *helmTracker) putSecret(sec *corev1.Secret) (releaseKey string, ok bool)
 	}
 	h.byRelease[rKey][sKey] = helmSummary{version: rel.Version, row: row}
 	h.secretToRelease[sKey] = rKey
-	return rKey, true
+	return rKey, rel.Version, true
 }
 
 func (h *helmTracker) setSyncStatus(releaseKey string, rev int, status string) (Row, bool) {
@@ -165,7 +165,15 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 		labelSel = labelSel + "," + opts.labelSelector
 	}
 	syncSem := make(chan struct{}, 4)
-	scheduleSync := func(t *helmTracker, sec *corev1.Secret) {
+	var syncCtx context.Context
+	var cancelSync context.CancelFunc = func() {}
+	resetSyncCtx := func() {
+		cancelSync()
+		syncCtx, cancelSync = context.WithCancel(ctx)
+	}
+	resetSyncCtx()
+	defer func() { cancelSync() }()
+	scheduleSync := func(sCtx context.Context, t *helmTracker, sec *corev1.Secret) {
 		raw := sec.Data["release"]
 		if len(raw) == 0 {
 			return
@@ -185,11 +193,11 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 			select {
 			case syncSem <- struct{}{}:
 				defer func() { <-syncSem }()
-			case <-ctx.Done():
+			case <-sCtx.Done():
 				return
 			}
-			st := computeHelmResourceStatus(ctx, c, ns, manifest)
-			if ctx.Err() != nil {
+			st := computeHelmResourceStatus(sCtx, c, ns, manifest)
+			if sCtx.Err() != nil {
 				return
 			}
 			if row, ok := t.setSyncStatus(rKey, rev, st.SyncStatus); ok {
@@ -214,33 +222,26 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 				}
 				continue
 			}
+			resetSyncCtx()
 			tracker = newHelmTracker()
 			latestByKey := map[string]*corev1.Secret{}
 			latestVer := map[string]int{}
 			for i := range list.Items {
 				sec := &list.Items[i]
-				rKey, ok := tracker.putSecret(sec)
+				rKey, ver, ok := tracker.putSecret(sec)
 				if !ok {
 					continue
 				}
-				if row, exists := tracker.latestRow(rKey); exists && len(row.Cells) > 1 {
-					v := 0
-					for _, ch := range row.Cells[1] {
-						if ch >= '0' && ch <= '9' {
-							v = v*10 + int(ch-'0')
-						}
-					}
-					if prev, seen := latestVer[rKey]; !seen || v >= prev {
-						latestVer[rKey] = v
-						latestByKey[rKey] = sec
-					}
+				if prev, seen := latestVer[rKey]; !seen || ver > prev {
+					latestVer[rKey] = ver
+					latestByKey[rKey] = sec
 				}
 			}
 			rv = list.ResourceVersion
 			b.doReset(helmColumns, tracker.allLatestRows())
 			resetBackoff()
 			for _, sec := range latestByKey {
-				scheduleSync(tracker, sec)
+				scheduleSync(syncCtx, tracker, sec)
 			}
 		}
 
@@ -296,10 +297,10 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 			}
 			switch ev.Type {
 			case watch.Added, watch.Modified:
-				if relKey, ok := tracker.putSecret(sec); ok {
+				if relKey, _, ok := tracker.putSecret(sec); ok {
 					if row, exists := tracker.latestRow(relKey); exists {
 						b.upsert(row)
-						scheduleSync(tracker, sec)
+						scheduleSync(syncCtx, tracker, sec)
 					}
 				}
 			case watch.Deleted:
