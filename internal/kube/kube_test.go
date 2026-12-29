@@ -686,3 +686,20 @@ func TestParseTableHTTPRouteConditions(t *testing.T) {
 		t.Fatalf("unexpected cells: %+v", res.Rows[0].Cells)
 	}
 }
+
+func TestDecodeManifestInt64RebaseConsistency(t *testing.T) {
+	objs, err := DecodeManifest(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 4
+`)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("DecodeManifest: err=%v len=%d", err, len(objs))
+	}
+	rep, found, err := unstructured.NestedInt64(objs[0].Object, "spec", "replicas")
+	if err != nil || !found || rep != 4 {
+		t.Fatalf("expected int64(4), got rep=%d found=%v err=%v", rep, found, err)
+	}
+}

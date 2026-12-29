@@ -328,3 +328,43 @@ metadata:
 		t.Fatalf("expected release Secret to be preserved on delete failure, got err=%v", getErr)
 	}
 }
+
+func TestDecodeManifestPreservesInt64ForHelmDiff(t *testing.T) {
+	objs, err := DecodeManifest(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.25
+`)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("DecodeManifest: objs=%d err=%v", len(objs), err)
+	}
+	liveSame := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata":   map[string]any{"name": "web"},
+		"spec": map[string]any{
+			"replicas": int64(3),
+			"template": map[string]any{
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "app", "image": "nginx:1.25"}},
+				},
+			},
+		},
+	}}
+	if diffs := diffHelmObject(objs[0], liveSame); len(diffs) != 0 {
+		t.Fatalf("expected no drift when replicas match int64(3), got %+v", diffs)
+	}
+	liveDrift := liveSame.DeepCopy()
+	_ = unstructured.SetNestedField(liveDrift.Object, int64(2), "spec", "replicas")
+	diffs := diffHelmObject(objs[0], liveDrift)
+	if len(diffs) != 1 || !strings.Contains(diffs[0], "replicas desired 3, live 2") {
+		t.Fatalf("expected replicas desired 3, live 2 diff, got %+v", diffs)
+	}
+}

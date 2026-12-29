@@ -1097,22 +1097,30 @@ func PrepareForApply(obj *unstructured.Unstructured) {
 }
 
 // DecodeManifest splits a multi-document YAML/JSON manifest into objects,
-// expanding `kind: List` wrappers.
+// expanding `kind: List` wrappers. Uses Unstructured.UnmarshalJSON so integer
+// values decode as int64 (matching client-go dynamic objects).
 func DecodeManifest(manifest string) ([]*unstructured.Unstructured, error) {
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(manifest), 4096)
 	var out []*unstructured.Unstructured
 	for {
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
 			if errors.Is(err, io.EOF) {
 				return out, nil
 			}
 			return nil, err
 		}
-		if len(m) == 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
 			continue
 		}
-		u := &unstructured.Unstructured{Object: m}
+		u := &unstructured.Unstructured{}
+		if err := u.UnmarshalJSON(trimmed); err != nil {
+			return nil, err
+		}
+		if len(u.Object) == 0 {
+			continue
+		}
 		if u.IsList() {
 			if err := u.EachListItem(func(o runtime.Object) error {
 				item, ok := o.(*unstructured.Unstructured)
