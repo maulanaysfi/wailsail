@@ -18,7 +18,7 @@
 
 ---
 
-**`wailsail`** connects straight to your Kubernetes clusters via `k8s.io/client-go` using your existing kubeconfigs—no proxy server or Electron bundle required.
+**`wailsail`** connects straight to your Kubernetes clusters via `k8s.io/client-go` using your existing kubeconfigs, with no proxy server or Electron bundle required.
 
 It gives you a fast, single-binary desktop UI for day-to-day cluster work: checking cluster health and resource usage, browsing and editing resources, managing Helm releases, following logs, opening container shells, and forwarding ports from one window.
 
