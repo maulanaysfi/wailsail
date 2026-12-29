@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **DetailDrawer Action Buttons (`DetailDrawer.svelte`, `style.css`)**: Replaced the generic refresh icon button with a yellow rollout/restart icon button for restartable workload controllers (`Deployment`, `StatefulSet`, `DaemonSet`), removed the refresh button on other resources, and moved `Scale` into the right-side action icon group using an up/down arrow icon (`Icon name="scale"`).
+
+### Fixed
+- **Pod Related Services Context Menu (`DetailDrawer.svelte`)**: Enabled right-click context menu (`RowContextMenu`) on matching `Service` rows inside Pod `DetailDrawer`.
+
 ### Fixed
 - **DetailDrawer Reload Loop & Edit Guards (`DetailDrawer.svelte`, `store.svelte.ts`)**: Stopped infinite reload loops on 404/403/500 errors by tracking `reconnectNonce` changes, scoped `Escape` and `editOnOpen` to the visible tab/object, and prompted before discarding unsaved YAML/values edits.
 - **DrainNodeModal Grace Period & Escape (`DrainNodeModal.svelte`, `format.ts`, `App.svelte`)**: Handled numeric `<input type="number">` values cleanly in `DrainNodeModal` (`parseDrainGracePeriod`) and closed the drain modal on `Escape`.

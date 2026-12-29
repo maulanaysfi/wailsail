@@ -175,6 +175,10 @@ button.danger {
   border-color: var(--bad);
   color: var(--bad);
 }
+button.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
 button.ghost {
   border-color: transparent;
   background: transparent;

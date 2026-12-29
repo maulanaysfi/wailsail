@@ -33,6 +33,7 @@
   import ConfigDataTable from "./ConfigDataTable.svelte";
   import ControlledPodsSection from "./ControlledPodsSection.svelte";
   import DetailSkeleton from "./DetailSkeleton.svelte";
+  import RowContextMenu, { buildRowMenuItems } from "./RowContextMenu.svelte";
   import HelmReleaseOverview from "./HelmReleaseOverview.svelte";
   import HttpRouteSpec from "./HttpRouteSpec.svelte";
   import Icon from "./Icon.svelte";
@@ -87,6 +88,7 @@
   let labelsExpanded = $state(false);
   let labelsOverflow = $state(false);
   let copiedId = $state("");
+  let svcMenu = $state<{ row: Row; x: number; y: number } | null>(null);
 
   const curatedSpecKinds = new Set([
     "Pod",
@@ -128,6 +130,17 @@
       : isIngress
         ? extractIngressResolvedServices(obj, sel.namespace)
         : [],
+  );
+  const serviceResourceType = $derived(
+    app.resources.find((x) => kindKey(x) === "/Service") ?? {
+      group: "",
+      version: "v1",
+      resource: "services",
+      kind: "Service",
+      namespaced: true,
+      shortNames: ["svc"],
+      verbs: [],
+    },
   );
   const canWorkloadLogs = $derived(workloadLogKinds.has(kk));
   const canJumpOwner = $derived(ownerJumpKinds.has(kk));
@@ -289,6 +302,7 @@
       expandedMeta = {};
       labelsExpanded = false;
       labelsOverflow = false;
+      svcMenu = null;
       load();
     });
   });
@@ -483,6 +497,23 @@
     });
   }
 
+  function openServiceMenu(e: MouseEvent, svc: ServiceSummary) {
+    e.preventDefault();
+    const z = cssZoom();
+    svcMenu = {
+      row: {
+        key: `${svc.namespace}/${svc.name}`,
+        uid: "",
+        name: svc.name,
+        namespace: svc.namespace,
+        created: "",
+        cells: [svc.name, svc.type, svc.clusterIP, svc.ports],
+      },
+      x: Math.round(e.clientX / z),
+      y: Math.round(e.clientY / z),
+    };
+  }
+
   function onKey(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === "s" && editing) {
       e.preventDefault();
@@ -665,20 +696,6 @@
         Port forward
       </button>
     {/if}
-    {#if canScale}
-      {#if replicas === null}
-        <button onclick={startScale} title={`Scale (${sel.type.kind} ${sel.name})`}>Scale</button>
-      {:else}
-        <span class="scale">
-          <input type="number" min="0" bind:value={replicas} onkeydown={(e) => e.key === "Enter" && scale()} />
-          <button class="primary" onclick={scale} title={`Set replicas to ${replicas ?? 0}`}>Set</button>
-          <button class="ghost" onclick={() => (replicas = null)} title="Cancel scaling">✕</button>
-        </span>
-      {/if}
-    {/if}
-    {#if canRestart}
-      <button onclick={restart} title={`Restart (${sel.type.kind} ${sel.name})`}>Restart</button>
-    {/if}
     <span class="grow"></span>
     {#if editing}
       <button onclick={cancelEdit} disabled={saving} title="Cancel YAML edits">Cancel</button>
@@ -722,9 +739,24 @@
           <Icon name="drain" />
         </button>
       {/if}
-      <button class="icon" onclick={load} disabled={loading} title={`Refresh (${sel.type.kind} ${sel.name})`} aria-label="Refresh">
-        <Icon name="restart" />
-      </button>
+      {#if canScale}
+        {#if replicas === null}
+          <button class="icon" onclick={startScale} title={`Scale (${sel.type.kind} ${sel.name})`} aria-label="Scale">
+            <Icon name="scale" />
+          </button>
+        {:else}
+          <span class="scale">
+            <input type="number" min="0" bind:value={replicas} onkeydown={(e) => e.key === "Enter" && scale()} />
+            <button class="primary" onclick={scale} title={`Set replicas to ${replicas ?? 0}`}>Set</button>
+            <button class="ghost" onclick={() => (replicas = null)} title="Cancel scaling">✕</button>
+          </span>
+        {/if}
+      {/if}
+      {#if canRestart}
+        <button class="icon warn" onclick={restart} title={`Rollout restart (${sel.type.kind} ${sel.name})`} aria-label="Rollout restart">
+          <Icon name="restart" />
+        </button>
+      {/if}
       <button
         class="icon"
         onclick={startEdit}
@@ -770,6 +802,7 @@
         bind:this={overviewEl}
         onscroll={(e) => {
           overviewScrollToken++;
+          svcMenu = null;
           if (!visible || pendingScrollRestore) return;
           localOverviewScrollTop = e.currentTarget.scrollTop;
           if (tabId) app.setPageTabView(tabId, { scrollTop: localOverviewScrollTop });
@@ -1093,6 +1126,7 @@
                   {#each services as svc (`${svc.namespace}/${svc.name}`)}
                     <tr
                       class="svc-row"
+                      oncontextmenu={(e) => openServiceMenu(e, svc)}
                       ondblclick={() => app.jumpToResource({ kind: "Service", name: svc.name }, svc.namespace)}
                     >
                       <td class="mono val-text svc-name">{svc.name}</td>
@@ -1256,6 +1290,14 @@
       />
     {/if}
   {/if}
+{/if}
+{#if svcMenu}
+  <RowContextMenu
+    items={buildRowMenuItems(serviceResourceType, svcMenu.row)}
+    x={svcMenu.x}
+    y={svcMenu.y}
+    onClose={() => (svcMenu = null)}
+  />
 {/if}
 </aside>
 
