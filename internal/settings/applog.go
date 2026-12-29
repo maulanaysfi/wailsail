@@ -30,3 +30,11 @@ func OpenAppLog(settingsPath string) (io.Closer, string, error) {
 	log.SetOutput(io.MultiWriter(os.Stderr, f))
 	return f, logPath, nil
 }
+
+// Log writes a frontend message (typically warn/error toasts) into the app log.
+func (s *Service) Log(level, message string) {
+	if level == "" {
+		level = "info"
+	}
+	log.Printf("[frontend/%s] %s", level, message)
+}

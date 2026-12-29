@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- **Application Log File (`internal/settings/applog.go`, `main.go`)**: Wrote application logs to `<UserConfigDir>/wailsail/wailsail.log` (same directory as `settings.json`), rotating to `wailsail.log.1` at 5 MiB and mirroring output to stderr.
+- **Application Log File (`internal/settings/applog.go`, `main.go`, `store.svelte.ts`)**: Wrote application logs to `<UserConfigDir>/wailsail/wailsail.log` (same directory as `settings.json`), rotating to `wailsail.log.1` at 5 MiB, mirroring output to stderr, and bridging frontend `warn`/`error` toasts via `Settings.Log`.
 
 ### Fixed
 - **Page Tab Reload on Switch (`App.svelte`)**: Kept all open `pageTabs` mounted (hiding inactive tabs with `display: none`) so switching between tabs preserves loaded data, expanded sections, drafts, and scroll position without refetching.

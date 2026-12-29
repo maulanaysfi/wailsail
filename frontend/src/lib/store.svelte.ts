@@ -919,6 +919,9 @@ class AppState {
     if (!opts?.pinned) {
       this.#scheduleToastTimer(id, toastTimeoutMs(text, tone));
     }
+    if (tone === "error" || tone === "warn") {
+      Settings.Log(tone, text).catch(() => {});
+    }
   }
 
   dismissToast(id: number, byUser = true) {

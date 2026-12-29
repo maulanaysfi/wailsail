@@ -37,6 +37,13 @@ export function Get(): $CancellablePromise<$models.Settings> {
 }
 
 /**
+ * Log writes a frontend message (typically warn/error toasts) into the app log.
+ */
+export function Log(level: string, message: string): $CancellablePromise<void> {
+    return $Call.ByID(1045780100, level, message);
+}
+
+/**
  * Save writes settings atomically.
  */
 export function Save(st: $models.Settings): $CancellablePromise<void> {
