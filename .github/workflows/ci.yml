@@ -65,14 +65,27 @@ jobs:
             exit 0
           fi
 
-          raw="$INPUT_VERSION"
-          if [[ -z "$raw" ]]; then
-            raw="$(sed -nE 's/^[[:space:]]+version:[[:space:]]*["'\'']?([^"'\''#[:space:]]+)["'\'']?.*/\1/p' build/config.yml | head -n1)"
-          fi
-          ver="${raw#v}"
-          if [[ -z "$ver" ]]; then
-            echo "error: could not determine version from build/config.yml" >&2
+          cfg_ver="$(sed -nE 's/^[[:space:]]+version:[[:space:]]*["'\'']?([^"'\''#[:space:]]+)["'\'']?.*/\1/p' build/config.yml | head -n1)"
+          cfg_ver="${cfg_ver#v}"
+          file_ver="$(tr -d '[:space:]' < scripts/version)"
+          file_ver="${file_ver#v}"
+          if [[ -z "$cfg_ver" || -z "$file_ver" ]]; then
+            echo "error: could not determine version from build/config.yml or scripts/version" >&2
             exit 1
+          fi
+          if [[ "$cfg_ver" != "$file_ver" ]]; then
+            echo "error: version mismatch: build/config.yml (${cfg_ver}) != scripts/version (${file_ver})" >&2
+            exit 1
+          fi
+
+          ver="$file_ver"
+          if [[ -n "$INPUT_VERSION" ]]; then
+            in_ver="${INPUT_VERSION#v}"
+            if [[ "$in_ver" != "$file_ver" ]]; then
+              echo "error: inputs.version (${in_ver}) != scripts/version (${file_ver}); run scripts/bump-version.sh first" >&2
+              exit 1
+            fi
+            ver="$in_ver"
           fi
           tag="v${ver}"
 
@@ -209,8 +222,12 @@ jobs:
             dist/*
             --target "$TARGET_SHA"
             --title "wailsail $RELEASE_TAG"
-            --latest
           )
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args+=(--prerelease)
+          else
+            args+=(--latest)
+          fi
           if [[ "$HAS_NOTES" == "true" ]]; then
             args+=(--notes-file release-notes.md)
           else

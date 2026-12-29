@@ -78,7 +78,7 @@ const defaultSettings: SettingsData = {
 };
 
 export const scaleOptions = [50, 75, 100, 125, 150] as const;
-export const APP_VERSION = "v0.4.3 (beta)";
+export const APP_VERSION = "v0.4.4 (beta)";
 
 class AppState {
   contexts = $state<ContextInfo[]>([]);
@@ -109,7 +109,7 @@ class AppState {
   forwardTarget = $state<Selection | null>(null);
   scaleTarget = $state<{ sel: Selection; replicas: number } | null>(null);
   drainNodeName = $state("");
-  editOnOpen = $state(false);
+  editOnOpenKey = $state<string | null>(null);
   cancelYamlEdit: (() => void) | null = null;
   reconnectNonce = $state(0);
   checkingUpdate = $state(false);
@@ -756,6 +756,9 @@ class AppState {
     }
     const names = this.contexts.map((c) => c.name);
     const pick = names.includes(prev) ? prev : (this.contexts.find((c) => c.current)?.name ?? names[0] ?? "");
+    if (!pick || pick !== prev) {
+      this.closeAllDock();
+    }
     if (pick) {
       const connect = this.selectContext(pick, {
         preserveResourceKey: prevResKey,
@@ -936,6 +939,7 @@ class AppState {
   }
 
   confirm(title: string, message: string, danger = false): Promise<boolean> {
+    this.confirmRequest?.resolve(false);
     return new Promise((resolve) => {
       this.confirmRequest = { title, message, danger, resolve };
     });
@@ -947,7 +951,7 @@ class AppState {
   }
 
   openEdit(sel: Selection) {
-    this.editOnOpen = true;
+    this.editOnOpenKey = `${this.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`;
     if (this.activeTab) {
       this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);

@@ -686,3 +686,56 @@ func TestParseTableHTTPRouteConditions(t *testing.T) {
 		t.Fatalf("unexpected cells: %+v", res.Rows[0].Cells)
 	}
 }
+
+func TestDecodeManifestInt64RebaseConsistency(t *testing.T) {
+	objs, err := DecodeManifest(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 4
+`)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("DecodeManifest: err=%v len=%d", err, len(objs))
+	}
+	rep, found, err := unstructured.NestedInt64(objs[0].Object, "spec", "replicas")
+	if err != nil || !found || rep != 4 {
+		t.Fatalf("expected int64(4), got rep=%d found=%v err=%v", rep, found, err)
+	}
+}
+
+func TestNeatObjectPreservesRequiredEmptyMaps(t *testing.T) {
+	np := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata":   map[string]any{"name": "deny-all", "namespace": "prod", "uid": "u1"},
+		"spec": map[string]any{
+			"podSelector": map[string]any{},
+			"policyTypes": []any{"Ingress"},
+		},
+	}}
+	out, err := ObjectToNeatYAML(np)
+	if err != nil {
+		t.Fatalf("ObjectToNeatYAML(NetworkPolicy): %v", err)
+	}
+	if !strings.Contains(out, "podSelector: {}") {
+		t.Fatalf("expected podSelector: {} to be preserved, got:\n%s", out)
+	}
+
+	pdb := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy/v1",
+		"kind":       "PodDisruptionBudget",
+		"metadata":   map[string]any{"name": "all-pods", "namespace": "prod"},
+		"spec": map[string]any{
+			"minAvailable": int64(1),
+			"selector":     map[string]any{},
+		},
+	}}
+	pdbOut, err := ObjectToNeatYAML(pdb)
+	if err != nil {
+		t.Fatalf("ObjectToNeatYAML(PDB): %v", err)
+	}
+	if !strings.Contains(pdbOut, "selector: {}") {
+		t.Fatalf("expected selector: {} to be preserved, got:\n%s", pdbOut)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -36,7 +37,10 @@ import (
 // FieldManager is the server-side-apply manager name used by wailsail.
 const FieldManager = "wailsail"
 
-const metaRequestTimeout = 8 * time.Second
+const (
+	metaRequestTimeout     = 8 * time.Second
+	mutationRequestTimeout = 30 * time.Second
+)
 
 // Service is the Wails-bound API for contexts, discovery and resources.
 type Service struct {
@@ -72,9 +76,18 @@ func (s *Service) Contexts() ([]ContextInfo, error) {
 	return s.mgr.Contexts()
 }
 
+func (s *Service) clearOverviewCaches() {
+	s.overviewMu.Lock()
+	s.crdCache = nil
+	s.healthCache = nil
+	s.helmCache = nil
+	s.overviewMu.Unlock()
+}
+
 // Reload re-reads kubeconfig and drops cached clients and watches.
 func (s *Service) Reload() {
 	s.streams.StopAll()
+	s.clearOverviewCaches()
 	s.mgr.Reset()
 }
 
@@ -83,6 +96,7 @@ func (s *Service) Reload() {
 // standard loading rules ($KUBECONFIG, then ~/.kube/config).
 func (s *Service) SetKubeconfigPaths(paths []string) {
 	s.streams.StopAll()
+	s.clearOverviewCaches()
 	s.mgr.SetKubeconfigPaths(paths)
 }
 
@@ -301,7 +315,9 @@ func (s *Service) GetDetail(contextName string, ref ResourceRef, namespace, name
 	if err != nil {
 		return ObjectDetail{}, err
 	}
-	obj, err := s.resourceClient(c, ref, namespace).Get(s.baseCtx, name, metav1.GetOptions{})
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	obj, err := s.resourceClient(c, ref, namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return ObjectDetail{}, err
 	}
@@ -413,45 +429,58 @@ func (s *Service) resolvePodsForServices(c *Clients, svcSet map[resolvedSvcKey]s
 	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
 	defer cancel()
 
-	seenPods := map[string]struct{}{}
-	var out []Row
+	var (
+		mu       sync.Mutex
+		seenPods = map[string]struct{}{}
+		out      []Row
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, 4)
+	)
 	for sk := range svcSet {
-		svc, err := c.Typed.CoreV1().Services(sk.ns).Get(ctx, sk.name, metav1.GetOptions{})
-		if err != nil || len(svc.Spec.Selector) == 0 {
-			continue
-		}
-		parts := make([]string, 0, len(svc.Spec.Selector))
-		for k, v := range svc.Spec.Selector {
-			parts = append(parts, k+"="+v)
-		}
-		sort.Strings(parts)
-		pods, err := c.Typed.CoreV1().Pods(sk.ns).List(ctx, metav1.ListOptions{
-			LabelSelector: strings.Join(parts, ","),
-		})
-		if err != nil {
-			continue
-		}
-		for i := range pods.Items {
-			p := &pods.Items[i]
-			key := string(p.UID)
-			if key == "" {
-				key = p.Namespace + "/" + p.Name
+		wg.Add(1)
+		go func(sk resolvedSvcKey) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
 			}
-			if _, dup := seenPods[key]; dup {
-				continue
+			svc, err := c.Typed.CoreV1().Services(sk.ns).Get(ctx, sk.name, metav1.GetOptions{})
+			if err != nil || len(svc.Spec.Selector) == 0 {
+				return
 			}
-			seenPods[key] = struct{}{}
-			ready, total, status, restarts := podRowSummary(p)
-			out = append(out, Row{
-				Key:       key,
-				UID:       string(p.UID),
-				Name:      p.Name,
-				Namespace: p.Namespace,
-				Created:   p.CreationTimestamp.UTC().Format(time.RFC3339),
-				Cells:     []string{p.Name, fmt.Sprintf("%d/%d", ready, total), status, fmt.Sprintf("%d", restarts)},
+			pods, err := c.Typed.CoreV1().Pods(sk.ns).List(ctx, metav1.ListOptions{
+				LabelSelector: labels.SelectorFromSet(svc.Spec.Selector).String(),
 			})
-		}
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range pods.Items {
+				p := &pods.Items[i]
+				key := string(p.UID)
+				if key == "" {
+					key = p.Namespace + "/" + p.Name
+				}
+				if _, dup := seenPods[key]; dup {
+					continue
+				}
+				seenPods[key] = struct{}{}
+				ready, total, status, restarts := podRowSummary(p)
+				out = append(out, Row{
+					Key:       key,
+					UID:       string(p.UID),
+					Name:      p.Name,
+					Namespace: p.Namespace,
+					Created:   p.CreationTimestamp.UTC().Format(time.RFC3339),
+					Cells:     []string{p.Name, fmt.Sprintf("%d/%d", ready, total), status, fmt.Sprintf("%d", restarts)},
+				})
+			}
+		}(sk)
 	}
+	wg.Wait()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
 			return out[i].Namespace < out[j].Namespace
@@ -726,8 +755,10 @@ func parseContainerUsage(cpuStr, memStr string) ContainerMetrics {
 }
 
 func (s *Service) listObjectEvents(c *Clients, kind, namespace, name, uid string) ([]EventInfo, error) {
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
 	sel := fields.OneTermEqualSelector("involvedObject.name", name).String()
-	list, err := c.Typed.CoreV1().Events(namespace).List(s.baseCtx, metav1.ListOptions{FieldSelector: sel})
+	list, err := c.Typed.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{FieldSelector: sel})
 	if err != nil {
 		return []EventInfo{}, err
 	}
@@ -935,8 +966,10 @@ func (s *Service) updateObject(c *Clients, obj, baseObj *unstructured.Unstructur
 		return ApplyResult{}, err
 	}
 	PrepareForUpdate(obj)
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
 	resClient := s.resourceClient(c, ref, obj.GetNamespace())
-	_, err = resClient.Update(s.baseCtx, obj, metav1.UpdateOptions{})
+	_, err = resClient.Update(ctx, obj, metav1.UpdateOptions{})
 	if err == nil {
 		return ApplyResult{Kind: ref.Kind, Namespace: obj.GetNamespace(), Name: obj.GetName()}, nil
 	}
@@ -949,7 +982,7 @@ func (s *Service) updateObject(c *Clients, obj, baseObj *unstructured.Unstructur
 	editedCopy := obj.DeepCopy()
 	lastErr := err
 	for range maxUpdateConflictRetries {
-		latest, getErr := resClient.Get(s.baseCtx, editedCopy.GetName(), metav1.GetOptions{})
+		latest, getErr := resClient.Get(ctx, editedCopy.GetName(), metav1.GetOptions{})
 		if getErr != nil {
 			return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, editedCopy.GetName(), getErr)
 		}
@@ -961,7 +994,7 @@ func (s *Service) updateObject(c *Clients, obj, baseObj *unstructured.Unstructur
 		}
 		candidate := &unstructured.Unstructured{Object: merged}
 		PrepareForUpdate(candidate)
-		_, putErr := resClient.Update(s.baseCtx, candidate, metav1.UpdateOptions{})
+		_, putErr := resClient.Update(ctx, candidate, metav1.UpdateOptions{})
 		if putErr == nil {
 			return ApplyResult{Kind: ref.Kind, Namespace: candidate.GetNamespace(), Name: candidate.GetName()}, nil
 		}
@@ -1071,8 +1104,10 @@ func (s *Service) applyObject(c *Clients, obj *unstructured.Unstructured, defaul
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
 	force := true
-	_, err = s.resourceClient(c, ref, obj.GetNamespace()).Patch(s.baseCtx, obj.GetName(),
+	_, err = s.resourceClient(c, ref, obj.GetNamespace()).Patch(ctx, obj.GetName(),
 		types.ApplyPatchType, data, metav1.PatchOptions{FieldManager: FieldManager, Force: &force})
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("%s %s: %w", ref.Kind, obj.GetName(), err)
@@ -1097,22 +1132,30 @@ func PrepareForApply(obj *unstructured.Unstructured) {
 }
 
 // DecodeManifest splits a multi-document YAML/JSON manifest into objects,
-// expanding `kind: List` wrappers.
+// expanding `kind: List` wrappers. Uses Unstructured.UnmarshalJSON so integer
+// values decode as int64 (matching client-go dynamic objects).
 func DecodeManifest(manifest string) ([]*unstructured.Unstructured, error) {
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(manifest), 4096)
 	var out []*unstructured.Unstructured
 	for {
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
 			if errors.Is(err, io.EOF) {
 				return out, nil
 			}
 			return nil, err
 		}
-		if len(m) == 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
 			continue
 		}
-		u := &unstructured.Unstructured{Object: m}
+		u := &unstructured.Unstructured{}
+		if err := u.UnmarshalJSON(trimmed); err != nil {
+			return nil, err
+		}
+		if len(u.Object) == 0 {
+			continue
+		}
 		if u.IsList() {
 			if err := u.EachListItem(func(o runtime.Object) error {
 				item, ok := o.(*unstructured.Unstructured)
@@ -1155,8 +1198,10 @@ func (s *Service) Delete(contextName string, ref ResourceRef, namespace, name st
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
 	policy := metav1.DeletePropagationBackground
-	return s.resourceClient(c, ref, namespace).Delete(s.baseCtx, name, metav1.DeleteOptions{PropagationPolicy: &policy})
+	return s.resourceClient(c, ref, namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &policy})
 }
 
 // Scale sets spec.replicas through the scale subresource.
@@ -1165,8 +1210,10 @@ func (s *Service) Scale(contextName string, ref ResourceRef, namespace, name str
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
 	patch := fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicas)
-	_, err = s.resourceClient(c, ref, namespace).Patch(s.baseCtx, name, types.MergePatchType,
+	_, err = s.resourceClient(c, ref, namespace).Patch(ctx, name, types.MergePatchType,
 		[]byte(patch), metav1.PatchOptions{FieldManager: FieldManager}, "scale")
 	return err
 }
@@ -1177,9 +1224,11 @@ func (s *Service) Restart(contextName string, ref ResourceRef, namespace, name s
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
 	patch := fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"wailsail.dev/restartedAt":%q}}}}}`,
 		metav1.Now().UTC().Format("2006-01-02T15:04:05Z"))
-	_, err = s.resourceClient(c, ref, namespace).Patch(s.baseCtx, name, types.StrategicMergePatchType,
+	_, err = s.resourceClient(c, ref, namespace).Patch(ctx, name, types.StrategicMergePatchType,
 		[]byte(patch), metav1.PatchOptions{FieldManager: FieldManager})
 	return err
 }
@@ -1205,7 +1254,9 @@ func (s *Service) PodContainers(contextName, namespace, pod string) ([]Container
 	if err != nil {
 		return nil, err
 	}
-	p, err := c.Typed.CoreV1().Pods(namespace).Get(s.baseCtx, pod, metav1.GetOptions{})
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	p, err := c.Typed.CoreV1().Pods(namespace).Get(ctx, pod, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}

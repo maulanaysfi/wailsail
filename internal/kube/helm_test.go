@@ -328,3 +328,270 @@ metadata:
 		t.Fatalf("expected release Secret to be preserved on delete failure, got err=%v", getErr)
 	}
 }
+
+func TestDecodeManifestPreservesInt64ForHelmDiff(t *testing.T) {
+	objs, err := DecodeManifest(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.25
+`)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("DecodeManifest: objs=%d err=%v", len(objs), err)
+	}
+	liveSame := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata":   map[string]any{"name": "web"},
+		"spec": map[string]any{
+			"replicas": int64(3),
+			"template": map[string]any{
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "app", "image": "nginx:1.25"}},
+				},
+			},
+		},
+	}}
+	if diffs := diffHelmObject(objs[0], liveSame); len(diffs) != 0 {
+		t.Fatalf("expected no drift when replicas match int64(3), got %+v", diffs)
+	}
+	liveDrift := liveSame.DeepCopy()
+	_ = unstructured.SetNestedField(liveDrift.Object, int64(2), "spec", "replicas")
+	diffs := diffHelmObject(objs[0], liveDrift)
+	if len(diffs) != 1 || !strings.Contains(diffs[0], "replicas desired 3, live 2") {
+		t.Fatalf("expected replicas desired 3, live 2 diff, got %+v", diffs)
+	}
+}
+
+func TestHelmTrackerTenPlusRevisionsSelectsLatest(t *testing.T) {
+	// Alphabetical Secret order: v1, v10, v2..v9.
+	versions := []int{1, 10, 2, 3, 4, 5, 6, 7, 8, 9}
+	tracker := newHelmTracker()
+	latestVer := map[string]int{}
+	latestName := map[string]string{}
+
+	for _, v := range versions {
+		status := "superseded"
+		if v == 10 {
+			status = "deployed"
+		}
+		raw, err := encodeHelmReleaseData(sampleHelmRelease(v, status, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: helmSecretName("webapp", v), Namespace: "prod"},
+			Data:       map[string][]byte{"release": raw},
+		}
+		rKey, ver, ok := tracker.putSecret(sec)
+		if !ok || ver != v {
+			t.Fatalf("putSecret(v%d): ok=%v ver=%d", v, ok, ver)
+		}
+		if prev, seen := latestVer[rKey]; !seen || ver > prev {
+			latestVer[rKey] = ver
+			latestName[rKey] = sec.Name
+		}
+	}
+
+	if latestVer["prod/webapp"] != 10 || latestName["prod/webapp"] != helmSecretName("webapp", 10) {
+		t.Fatalf("expected latest v10, got ver=%d secret=%s", latestVer["prod/webapp"], latestName["prod/webapp"])
+	}
+	if row, ok := tracker.setSyncStatus("prod/webapp", 10, "Synced"); !ok || row.Cells[5] != "Synced" {
+		t.Fatalf("setSyncStatus(v10) failed: ok=%v row=%+v", ok, row)
+	}
+	if _, ok := tracker.setSyncStatus("prod/webapp", 9, "Desynced"); ok {
+		t.Fatal("stale v9 sync status must not overwrite v10")
+	}
+}
+
+func TestRenderHelmChartExcludesHooks(t *testing.T) {
+	ch := &helmChart{
+		Metadata: &helmChartMeta{Name: "demo", Version: "1.0.0"},
+		Templates: []*helmFile{
+			{
+				Name: "templates/configmap.yaml",
+				Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-cm\ndata:\n  k: v\n"),
+			},
+			{
+				Name: "templates/tests/test-connection.yaml",
+				Data: []byte("apiVersion: v1\nkind: Pod\nmetadata:\n  name: {{ .Release.Name }}-test\n  annotations:\n    \"helm.sh/hook\": test\nspec:\n  containers: []\n"),
+			},
+			{
+				Name: "templates/mixed.yaml",
+				Data: []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: cleanup\n  annotations:\n    helm.sh/hook: post-delete\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{ .Release.Name }}-svc\n"),
+			},
+		},
+	}
+	manifest, _, err := renderHelmChart(ch, "demo", "prod", 2, nil, "v1.30.0", nil)
+	if err != nil {
+		t.Fatalf("renderHelmChart: %v", err)
+	}
+	objs, err := DecodeManifest(manifest)
+	if err != nil {
+		t.Fatalf("DecodeManifest: %v", err)
+	}
+	if len(objs) != 2 {
+		t.Fatalf("expected 2 non-hook objects (ConfigMap, Service), got %d:\n%s", len(objs), manifest)
+	}
+	for _, o := range objs {
+		if o.GetAnnotations()["helm.sh/hook"] != "" {
+			t.Fatalf("hook object leaked into rendered manifest: %s/%s", o.GetKind(), o.GetName())
+		}
+	}
+}
+
+func TestCommitHelmRevisionCreatesBeforeSuperseding(t *testing.T) {
+	oldRel := sampleHelmRelease(1, "deployed", 1)
+	raw, err := encodeHelmReleaseData(oldRel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      helmSecretName("webapp", 1),
+			Namespace: "prod",
+			Labels:    map[string]string{"owner": "helm", "name": "webapp", "version": "1", "status": "deployed"},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": raw},
+	}
+
+	// Failure on Create must leave v1 deployed.
+	fakeFail := k8sfake.NewSimpleClientset(oldSec.DeepCopy())
+	fakeFail.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "v2", nil)
+	})
+	svc := &Service{baseCtx: context.Background()}
+	err = svc.commitHelmRevision(&Clients{Typed: fakeFail}, "prod", []storedHelmRecord{{secret: oldSec.DeepCopy(), rel: sampleHelmRelease(1, "deployed", 1)}}, sampleHelmRelease(2, "deployed", 2))
+	if err == nil {
+		t.Fatal("expected create error")
+	}
+	stillDeployed, err := fakeFail.CoreV1().Secrets("prod").Get(context.Background(), oldSec.Name, metav1.GetOptions{})
+	if err != nil || stillDeployed.Labels["status"] != "deployed" {
+		t.Fatalf("expected v1 to remain deployed on Create failure, got status=%q err=%v", stillDeployed.Labels["status"], err)
+	}
+
+	// Success on Create must create v2 and mark v1 superseded.
+	fakeOK := k8sfake.NewSimpleClientset(oldSec.DeepCopy())
+	if err := svc.commitHelmRevision(&Clients{Typed: fakeOK}, "prod", []storedHelmRecord{{secret: oldSec.DeepCopy(), rel: sampleHelmRelease(1, "deployed", 1)}}, sampleHelmRelease(2, "deployed", 2)); err != nil {
+		t.Fatalf("commitHelmRevision failed: %v", err)
+	}
+	v1, _ := fakeOK.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 1), metav1.GetOptions{})
+	v2, _ := fakeOK.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	if v1 == nil || v1.Labels["status"] != "superseded" {
+		t.Fatalf("expected v1 superseded, got %+v", v1)
+	}
+	if v2 == nil || v2.Labels["status"] != "deployed" {
+		t.Fatalf("expected v2 deployed, got %+v", v2)
+	}
+}
+
+func TestComputeHelmResourceStatusPartialErrorReturnsUnknown(t *testing.T) {
+	c, dyn := newTestHelmClients()
+	cmOK := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata":   map[string]any{"name": "cm-ok", "namespace": "prod"},
+		"data":       map[string]any{"a": "1"},
+	}}
+	_, err := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace("prod").Create(context.Background(), cmOK, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn.PrependReactor("get", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		ga := action.(k8stesting.GetAction)
+		if ga.GetName() == "cm-denied" {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "cm-denied", nil)
+		}
+		return false, nil, nil
+	})
+
+	manifest := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-ok
+data:
+  a: "1"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-denied
+data:
+  b: "2"
+`
+	st := computeHelmResourceStatus(context.Background(), c, "prod", manifest)
+	if st.SyncStatus != "Unknown" {
+		t.Fatalf("expected SyncStatus=Unknown on partial 403 error, got %+v", st)
+	}
+	if st.Present != 1 || st.Desired != 2 {
+		t.Fatalf("expected Present=1 Desired=2, got %+v", st)
+	}
+}
+
+func TestUpgradeAndRollbackHelmRelease(t *testing.T) {
+	c, dyn := newTestHelmClients()
+	rel1 := sampleHelmRelease(1, "deployed", 1)
+	rel1.Chart = &helmChart{
+		Metadata: &helmChartMeta{Name: "webapp", Version: "1.0.0"},
+		Values:   map[string]any{"greeting": "hello"},
+		Templates: []*helmFile{{
+			Name: "templates/cm.yaml",
+			Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: webapp-cfg\ndata:\n  greeting: {{ .Values.greeting | quote }}\n"),
+		}},
+	}
+	rel1.Config = map[string]any{"greeting": "hello"}
+	rel1.Manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: webapp-cfg\ndata:\n  greeting: \"hello\"\n"
+	raw1, err := encodeHelmReleaseData(rel1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec1 := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      helmSecretName("webapp", 1),
+			Namespace: "prod",
+			Labels:    map[string]string{"owner": "helm", "name": "webapp", "version": "1", "status": "deployed"},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": raw1},
+	}
+	c.Typed = k8sfake.NewSimpleClientset(sec1)
+
+	var applied []string
+	dyn.PrependReactor("patch", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		pa := action.(k8stesting.PatchAction)
+		applied = append(applied, string(pa.GetPatch()))
+		return true, &unstructured.Unstructured{}, nil
+	})
+
+	svc := &Service{baseCtx: context.Background()}
+	if err := svc.upgradeHelmRelease(c, "prod", "webapp", "greeting: world\n"); err != nil {
+		t.Fatalf("upgradeHelmRelease: %v", err)
+	}
+	if len(applied) != 1 || !strings.Contains(applied[0], `"world"`) {
+		t.Fatalf("expected SSA patch with greeting=world, got %+v", applied)
+	}
+	s1, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 1), metav1.GetOptions{})
+	s2, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	if s1.Labels["status"] != "superseded" || s2 == nil || s2.Labels["status"] != "deployed" {
+		t.Fatalf("expected v1 superseded and v2 deployed, got v1=%v v2=%v", s1.Labels["status"], s2)
+	}
+
+	if err := svc.rollbackHelmRelease(c, "prod", "webapp", 1); err != nil {
+		t.Fatalf("rollbackHelmRelease: %v", err)
+	}
+	if len(applied) != 2 || !strings.Contains(applied[1], `"hello"`) {
+		t.Fatalf("expected rollback SSA patch with greeting=hello, got %+v", applied)
+	}
+	s2After, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	s3, _ := c.Typed.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 3), metav1.GetOptions{})
+	if s2After.Labels["status"] != "superseded" || s3 == nil || s3.Labels["status"] != "deployed" {
+		t.Fatalf("expected v2 superseded and v3 deployed after rollback, got v2=%v v3=%v", s2After.Labels["status"], s3)
+	}
+}

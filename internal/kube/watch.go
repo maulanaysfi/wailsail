@@ -290,6 +290,7 @@ func (c *Clients) runWatch(ctx context.Context, ref ResourceRef, namespace strin
 			b.doReset(t.Columns, t.Rows)
 			resetBackoff()
 		}
+		watchStarted := time.Now()
 		newRV, err := c.watchTable(ctx, ref, namespace, rv, opts, table, b)
 		if ctx.Err() != nil {
 			return
@@ -297,6 +298,13 @@ func (c *Clients) runWatch(ctx context.Context, ref ResourceRef, namespace strin
 		switch {
 		case err == nil:
 			rv = newRV
+			if time.Since(watchStarted) < time.Second || rv == "" {
+				if !sleep() {
+					return
+				}
+			} else {
+				resetBackoff()
+			}
 		case IsGone(err):
 			rv = ""
 		default:

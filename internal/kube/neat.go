@@ -79,7 +79,6 @@ func NeatObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
 		deleteIfEqual(spec, "volumeMode", "Filesystem")
 	}
 
-	pruneEmptyMaps(spec)
 	return out
 }
 
@@ -307,17 +306,6 @@ func deleteIfInt(m map[string]any, key string, want int64) {
 	case float64:
 		if v == float64(want) {
 			delete(m, key)
-		}
-	}
-}
-
-func pruneEmptyMaps(m map[string]any) {
-	for k, v := range m {
-		if sub := asMap(v); sub != nil {
-			pruneEmptyMaps(sub)
-			if len(sub) == 0 {
-				delete(m, k)
-			}
 		}
 	}
 }

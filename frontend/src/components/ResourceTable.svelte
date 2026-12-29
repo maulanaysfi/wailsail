@@ -11,7 +11,7 @@
     type Row,
     type WatchEvent,
   } from "../lib/api";
-  import { startPointerDrag } from "../lib/dom";
+  import { observeOverflow, startPointerDrag } from "../lib/dom";
   import { app, cssZoom, refOf } from "../lib/store.svelte";
   import {
     age,
@@ -145,7 +145,7 @@
     };
   });
 
-  // Poll live Pod or Node metrics while on the Pod or Node page.
+  // Poll live Pod or Node metrics while on the Pod or Node page and visible.
   $effect(() => {
     const ctx = app.context;
     const ns = app.namespace;
@@ -158,6 +158,7 @@
       metricsAvailable = false;
       return;
     }
+    if (!active) return;
     let cancelled = false;
     const pull = () => {
       if (podView) {
@@ -206,6 +207,10 @@
       return podMetrics[`${base}/${mainName}`];
     }
     return podMetrics[base];
+  }
+
+  function usageFor(r: Row): ContainerMetrics | undefined {
+    return isNode ? nodeMetrics[r.name] : podUsageFor(r);
   }
 
   function podMeterFor(r: Row, kind: "cpu" | "memory"): ResourceMeter {
@@ -284,29 +289,6 @@
 
   function toggleMsg(key: string) {
     expandedMsgs = { ...expandedMsgs, [key]: !expandedMsgs[key] };
-  }
-
-  function detectOverflow(el: HTMLElement, key: string) {
-    let curKey = key;
-    const measure = () => {
-      if (expandedMsgs[curKey]) return;
-      const isOver = el.scrollWidth > el.clientWidth + 1;
-      if (!!truncatedMsgs[curKey] !== isOver) {
-        truncatedMsgs = { ...truncatedMsgs, [curKey]: isOver };
-      }
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    requestAnimationFrame(measure);
-    return {
-      update(nextKey: string) {
-        curKey = nextKey;
-        requestAnimationFrame(measure);
-      },
-      destroy() {
-        ro?.disconnect();
-      },
-    };
   }
 
   const baseCols = $derived.by<DisplayCol[]>(() => {
@@ -524,11 +506,15 @@
     }
     const dir = sortAsc ? 1 : -1;
     const key = sortKey;
+    if (key === "cpu-usage" || key === "memory-usage") {
+      podMetrics;
+      nodeMetrics;
+    }
     let cmp: (a: Row, b: Row) => number;
     if (key === "age") cmp = (a, b) => b.created.localeCompare(a.created);
     else if (key === "namespace") cmp = (a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name);
-    else if (key === "cpu-usage") cmp = (a, b) => (podUsageFor(a)?.cpuMilli ?? 0) - (podUsageFor(b)?.cpuMilli ?? 0) || a.name.localeCompare(b.name);
-    else if (key === "memory-usage") cmp = (a, b) => (podUsageFor(a)?.memoryBytes ?? 0) - (podUsageFor(b)?.memoryBytes ?? 0) || a.name.localeCompare(b.name);
+    else if (key === "cpu-usage") cmp = (a, b) => (usageFor(a)?.cpuMilli ?? 0) - (usageFor(b)?.cpuMilli ?? 0) || a.name.localeCompare(b.name);
+    else if (key === "memory-usage") cmp = (a, b) => (usageFor(a)?.memoryBytes ?? 0) - (usageFor(b)?.memoryBytes ?? 0) || a.name.localeCompare(b.name);
     else if (key === "name" || key === "c0") cmp = (a, b) => compareCells(a.name, b.name) || a.namespace.localeCompare(b.namespace);
     else {
       const i = Number(key.slice(1));
@@ -538,8 +524,9 @@
     return list;
   });
 
-  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - 10));
-  const last = $derived(Math.min(view.length, Math.ceil((scrollTop + viewportH) / ROW_H) + 10));
+  const hasExpandedMsgs = $derived(isEvent && Object.values(expandedMsgs).some(Boolean));
+  const first = $derived(hasExpandedMsgs ? 0 : Math.max(0, Math.floor(scrollTop / ROW_H) - 10));
+  const last = $derived(hasExpandedMsgs ? view.length : Math.min(view.length, Math.ceil((scrollTop + viewportH) / ROW_H) + 10));
   const visible = $derived(view.slice(first, last));
 
   function sortBy(key: string) {
@@ -690,7 +677,16 @@
                     <span
                       class="msg-cell-text"
                       class:expanded={rowMsgExpanded}
-                      use:detectOverflow={r.key}
+                      use:observeOverflow={{
+                        axis: "x",
+                        disabled: !!expandedMsgs[r.key],
+                        key: r.key,
+                        onChange: (isOver) => {
+                          if (!!truncatedMsgs[r.key] !== isOver) {
+                            truncatedMsgs = { ...truncatedMsgs, [r.key]: isOver };
+                          }
+                        },
+                      }}
                     >{v}</span>
                     {#if canToggle}
                       <button

@@ -35,3 +35,46 @@ export function horizontalWheelScroll(e: WheelEvent & { currentTarget: HTMLEleme
     e.preventDefault();
   }
 }
+
+export interface ObserveOverflowParams {
+  axis: "x" | "y";
+  disabled?: boolean;
+  onChange: (overflow: boolean) => void;
+  key?: unknown;
+}
+
+/** Observe element overflow on the X or Y axis with ResizeObserver + RAF cancellation. */
+export function observeOverflow(el: HTMLElement, initial: ObserveOverflowParams) {
+  let params = initial;
+  let rafId = 0;
+
+  const measure = () => {
+    rafId = 0;
+    if (params.disabled) return;
+    const over =
+      params.axis === "x"
+        ? el.scrollWidth > el.clientWidth + 1
+        : el.scrollHeight > el.clientHeight + 1;
+    params.onChange(over);
+  };
+
+  const schedule = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(measure);
+  };
+
+  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+  ro?.observe(el);
+  schedule();
+
+  return {
+    update(next: ObserveOverflowParams) {
+      params = next;
+      schedule();
+    },
+    destroy() {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    },
+  };
+}

@@ -175,7 +175,7 @@ func TestComputeClusterResources(t *testing.T) {
 		}(),
 	}
 
-	res := computeClusterResources(nodes, pods, nodeMetrics, &podMetricsList, true)
+	res := computeClusterResources(nodes, pods, nodeMetrics, &podMetricsList, true, true)
 	if !res.MetricsAvailable || res.NodeCount != 2 {
 		t.Fatalf("unexpected cluster resources header: %+v", res)
 	}

@@ -146,3 +146,22 @@ func TestStartWorkloadFollowFalseTerminates(t *testing.T) {
 		t.Fatalf("expected Connected event with PodCount=1, got %+v", events)
 	}
 }
+
+func TestStartWorkloadStreamIDReuseDoesNotCancelReplacement(t *testing.T) {
+	typed := k8sfake.NewSimpleClientset()
+	svc := NewService(nil, func(_ string, _ any) {})
+
+	// First stream exits immediately (Follow: false, no pods).
+	if _, err := svc.startWorkloadWithClient(typed, "prod", "Job", "job-1", Options{Follow: false}, "reused-id"); err != nil {
+		t.Fatalf("first startWorkloadWithClient: %v", err)
+	}
+	// Immediately replace with a second stream on the same streamID.
+	ctx2, _, done2 := svc.streams.Start(context.Background(), "reused-id")
+	defer done2()
+
+	// Give the first goroutine time to run its deferred cleanup.
+	time.Sleep(150 * time.Millisecond)
+	if ctx2.Err() != nil {
+		t.Fatalf("replacement stream on reused ID was cancelled by previous StartWorkload: %v", ctx2.Err())
+	}
+}

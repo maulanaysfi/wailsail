@@ -365,17 +365,6 @@ export function buildSpecRows(kind: string, obj: Record<string, any> | null): KV
         { mono: true },
       );
     }
-  } else if (kind === "Ingress") {
-    add("Ingress class", spec.ingressClassName, { mono: true, copy: true });
-    if (Array.isArray(spec.rules) && spec.rules.length) {
-      const rules = spec.rules.flatMap((r: any) =>
-        (r.http?.paths ?? []).map(
-          (p: any) =>
-            `${r.host || "*"}${p.path || "/"} -> ${p.backend?.service?.name ?? "?"}:${p.backend?.service?.port?.number ?? p.backend?.service?.port?.name ?? "?"}`,
-        ),
-      );
-      add("Rules", rules.join("; "), { mono: true, copy: true });
-    }
   } else if (kind === "Job" || kind === "CronJob") {
     const jobSpec = (kind === "CronJob" ? (spec.jobTemplate?.spec ?? {}) : spec) as Record<string, any>;
     add("Schedule", spec.schedule, { mono: true, copy: true });

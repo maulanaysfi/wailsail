@@ -28,11 +28,12 @@
     extractHttpRouteResolvedServices,
     extractIngressResolvedServices,
   } from "../lib/specs";
-  import { startPointerDrag } from "../lib/dom";
+  import { observeOverflow, startPointerDrag } from "../lib/dom";
   import { kindKey, ownerJumpKinds, restartableKinds, scalableKinds, workloadLogKinds } from "../lib/resources";
   import ConfigDataTable from "./ConfigDataTable.svelte";
   import ControlledPodsSection from "./ControlledPodsSection.svelte";
   import DetailSkeleton from "./DetailSkeleton.svelte";
+  import RowContextMenu, { buildRowMenuItems } from "./RowContextMenu.svelte";
   import HelmReleaseOverview from "./HelmReleaseOverview.svelte";
   import HttpRouteSpec from "./HttpRouteSpec.svelte";
   import Icon from "./Icon.svelte";
@@ -87,6 +88,7 @@
   let labelsExpanded = $state(false);
   let labelsOverflow = $state(false);
   let copiedId = $state("");
+  let svcMenu = $state<{ row: Row; x: number; y: number } | null>(null);
 
   const curatedSpecKinds = new Set([
     "Pod",
@@ -104,25 +106,6 @@
     "Secret",
     "CustomResourceDefinition",
   ]);
-
-  function detectLabelsOverflow(el: HTMLElement, _key: string) {
-    const measure = () => {
-      if (labelsExpanded) return;
-      const over = el.scrollHeight > el.clientHeight + 1;
-      if (labelsOverflow !== over) labelsOverflow = over;
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    requestAnimationFrame(measure);
-    return {
-      update(_nextKey: string) {
-        requestAnimationFrame(measure);
-      },
-      destroy() {
-        ro?.disconnect();
-      },
-    };
-  }
 
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
@@ -148,14 +131,14 @@
         ? extractIngressResolvedServices(obj, sel.namespace)
         : [],
   );
-  const podResourceType = $derived(
-    app.resources.find((x) => kindKey(x) === "/Pod") ?? {
+  const serviceResourceType = $derived(
+    app.resources.find((x) => kindKey(x) === "/Service") ?? {
       group: "",
       version: "v1",
-      resource: "pods",
-      kind: "Pod",
+      resource: "services",
+      kind: "Service",
       namespaced: true,
-      shortNames: ["po"],
+      shortNames: ["svc"],
       verbs: [],
     },
   );
@@ -174,7 +157,8 @@
         : yaml,
   );
   const dirty = $derived(editing && draft !== activeYaml);
-  const selResetKey = $derived(`${tabId ?? ""}\0${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+  const selObjectKey = $derived(`${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+  const selResetKey = $derived(`${tabId ?? ""}\0${selObjectKey}`);
 
   function isNotFoundError(msg: string): boolean {
     return /\bnot found\b|\b404\b/i.test(msg);
@@ -257,27 +241,33 @@
     }
   }
 
-  let loadedKey = "";
+  let loadedKey = $state("");
 
   $effect(() => {
-    if (!app.editOnOpen || loading) return;
+    if (!visible || app.editOnOpenKey !== selObjectKey || loadedKey !== selResetKey || loading) return;
     if (error) {
-      untrack(() => (app.editOnOpen = false));
+      untrack(() => (app.editOnOpenKey = null));
       return;
     }
     if (isHelmRelease ? helmDetail : yaml) {
       untrack(() => {
-        app.editOnOpen = false;
+        app.editOnOpenKey = null;
         startEdit();
       });
     }
   });
 
+  let lastReconnect = untrack(() => app.reconnectNonce);
+
   $effect(() => {
-    app.reconnectNonce;
-    if (error && !editing && !loading) {
-      untrack(() => load());
-    }
+    const nonce = app.reconnectNonce;
+    if (nonce === lastReconnect) return;
+    lastReconnect = nonce;
+    untrack(() => {
+      if (error && !editing && !loading) {
+        load();
+      }
+    });
   });
 
   $effect(() => {
@@ -312,6 +302,7 @@
       expandedMeta = {};
       labelsExpanded = false;
       labelsOverflow = false;
+      svcMenu = null;
       load();
     });
   });
@@ -340,13 +331,34 @@
     tab = "yaml";
   }
 
-  function cancelEdit() {
+  async function cancelEdit() {
+    if (dirty) {
+      const ok = await app.confirm(
+        "Discard unsaved changes?",
+        `You have unsaved ${isHelmRelease ? "values" : "YAML"} edits for ${sel.name}. Discard them?`,
+        true,
+      );
+      if (!ok) return;
+    }
     editing = false;
     draft = activeYaml;
   }
 
+  async function closeDrawer() {
+    if (dirty) {
+      const ok = await app.confirm(
+        "Discard unsaved changes?",
+        `You have unsaved ${isHelmRelease ? "values" : "YAML"} edits for ${sel.name}. Close anyway?`,
+        true,
+      );
+      if (!ok) return;
+    }
+    if (onClose) onClose();
+    else app.closeSelection();
+  }
+
   $effect(() => {
-    if (!editing) return;
+    if (!editing || !visible) return;
     app.cancelYamlEdit = cancelEdit;
     return () => {
       if (app.cancelYamlEdit === cancelEdit) app.cancelYamlEdit = null;
@@ -485,6 +497,23 @@
     });
   }
 
+  function openServiceMenu(e: MouseEvent, svc: ServiceSummary) {
+    e.preventDefault();
+    const z = cssZoom();
+    svcMenu = {
+      row: {
+        key: `${svc.namespace}/${svc.name}`,
+        uid: "",
+        name: svc.name,
+        namespace: svc.namespace,
+        created: "",
+        cells: [svc.name, svc.type, svc.clusterIP, svc.ports],
+      },
+      x: Math.round(e.clientX / z),
+      y: Math.round(e.clientY / z),
+    };
+  }
+
   function onKey(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === "s" && editing) {
       e.preventDefault();
@@ -608,7 +637,7 @@
     </div>
     <button
       class="ghost close"
-      onclick={() => (onClose ? onClose() : app.closeSelection())}
+      onclick={closeDrawer}
       title={fullPage ? "Close tab" : "Close detail panel (Esc)"}
     >
       ✕
@@ -667,20 +696,6 @@
         Port forward
       </button>
     {/if}
-    {#if canScale}
-      {#if replicas === null}
-        <button onclick={startScale} title={`Scale (${sel.type.kind} ${sel.name})`}>Scale</button>
-      {:else}
-        <span class="scale">
-          <input type="number" min="0" bind:value={replicas} onkeydown={(e) => e.key === "Enter" && scale()} />
-          <button class="primary" onclick={scale} title={`Set replicas to ${replicas ?? 0}`}>Set</button>
-          <button class="ghost" onclick={() => (replicas = null)} title="Cancel scaling">✕</button>
-        </span>
-      {/if}
-    {/if}
-    {#if canRestart}
-      <button onclick={restart} title={`Restart (${sel.type.kind} ${sel.name})`}>Restart</button>
-    {/if}
     <span class="grow"></span>
     {#if editing}
       <button onclick={cancelEdit} disabled={saving} title="Cancel YAML edits">Cancel</button>
@@ -724,9 +739,24 @@
           <Icon name="drain" />
         </button>
       {/if}
-      <button class="icon" onclick={load} disabled={loading} title={`Refresh (${sel.type.kind} ${sel.name})`} aria-label="Refresh">
-        <Icon name="restart" />
-      </button>
+      {#if canScale}
+        {#if replicas === null}
+          <button class="icon" onclick={startScale} title={`Scale (${sel.type.kind} ${sel.name})`} aria-label="Scale">
+            <Icon name="scale" />
+          </button>
+        {:else}
+          <span class="scale">
+            <input type="number" min="0" bind:value={replicas} onkeydown={(e) => e.key === "Enter" && scale()} />
+            <button class="primary" onclick={scale} title={`Set replicas to ${replicas ?? 0}`}>Set</button>
+            <button class="ghost" onclick={() => (replicas = null)} title="Cancel scaling">✕</button>
+          </span>
+        {/if}
+      {/if}
+      {#if canRestart}
+        <button class="icon warn" onclick={restart} title={`Rollout restart (${sel.type.kind} ${sel.name})`} aria-label="Rollout restart">
+          <Icon name="restart" />
+        </button>
+      {/if}
       <button
         class="icon"
         onclick={startEdit}
@@ -772,6 +802,7 @@
         bind:this={overviewEl}
         onscroll={(e) => {
           overviewScrollToken++;
+          svcMenu = null;
           if (!visible || pendingScrollRestore) return;
           localOverviewScrollTop = e.currentTarget.scrollTop;
           if (tabId) app.setPageTabView(tabId, { scrollTop: localOverviewScrollTop });
@@ -854,7 +885,14 @@
                 <div
                   class="chips label-chips"
                   class:clamped={!labelsExpanded}
-                  use:detectLabelsOverflow={`${selResetKey}:${labels.length}`}
+                  use:observeOverflow={{
+                    axis: "y",
+                    disabled: labelsExpanded,
+                    key: `${selResetKey}:${labels.length}`,
+                    onChange: (over) => {
+                      if (labelsOverflow !== over) labelsOverflow = over;
+                    },
+                  }}
                 >
                   {#each labels as [k, v] (k)}
                     {@const ek = `lbl:${k}`}
@@ -1061,7 +1099,12 @@
         {/if}
 
         {#if podsPlan}
-          <ControlledPodsSection plan={podsPlan} resetKey={selResetKey} scrollToken={overviewScrollToken} />
+          <ControlledPodsSection
+            plan={podsPlan}
+            resetKey={selResetKey}
+            scrollToken={overviewScrollToken}
+            visible={visible && tab === "overview"}
+          />
         {/if}
 
         {#if isPod}
@@ -1083,6 +1126,7 @@
                   {#each services as svc (`${svc.namespace}/${svc.name}`)}
                     <tr
                       class="svc-row"
+                      oncontextmenu={(e) => openServiceMenu(e, svc)}
                       ondblclick={() => app.jumpToResource({ kind: "Service", name: svc.name }, svc.namespace)}
                     >
                       <td class="mono val-text svc-name">{svc.name}</td>
@@ -1150,7 +1194,7 @@
                   {#each resolvedPods as p (p.key)}
                     <tr
                       class="svc-row"
-                      ondblclick={() => app.selectObject({ type: podResourceType, namespace: p.namespace, name: p.name })}
+                      ondblclick={() => app.jumpToResource({ kind: "Pod", name: p.name }, p.namespace)}
                     >
                       <td class="mono val-text svc-name">{p.name}</td>
                       <td class="mono val-text">{p.namespace}</td>
@@ -1246,6 +1290,14 @@
       />
     {/if}
   {/if}
+{/if}
+{#if svcMenu}
+  <RowContextMenu
+    items={buildRowMenuItems(serviceResourceType, svcMenu.row)}
+    x={svcMenu.x}
+    y={svcMenu.y}
+    onClose={() => (svcMenu = null)}
+  />
 {/if}
 </aside>
 
@@ -1745,7 +1797,7 @@
     justify-content: center;
     text-align: center;
     gap: var(--space-2);
-    padding: var(--space-5);
+    padding: var(--space-4);
   }
   .deleted-title {
     margin: 0;

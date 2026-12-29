@@ -14,7 +14,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -113,6 +112,7 @@ const (
 	acceptPartialMetaList = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io"
 	crdCacheTTL           = 5 * time.Minute
 	healthCacheTTL        = 10 * time.Second
+	helmSyncTTL           = 60 * time.Second
 	defaultSnapshotHours  = 24
 )
 
@@ -123,8 +123,10 @@ type crdCacheEntry struct {
 }
 
 type cachedHelmManifest struct {
-	rv       string
-	manifest string
+	rv            string
+	manifest      string
+	syncStatus    string
+	syncCheckedAt time.Time
 }
 
 type healthSnapshot struct {
@@ -159,19 +161,21 @@ func (s *Service) ClusterHealth(contextName string, hours int) (ClusterHealthRes
 	if hours > windowHours {
 		windowHours = hours
 	}
-	full := s.computeClusterHealth(c, windowHours, now)
+	full, cacheable := s.computeClusterHealth(c, windowHours, now)
 
-	s.overviewMu.Lock()
-	if s.healthCache == nil {
-		s.healthCache = map[*Clients]healthSnapshot{}
+	if cacheable {
+		s.overviewMu.Lock()
+		if s.healthCache == nil {
+			s.healthCache = map[*Clients]healthSnapshot{}
+		}
+		s.healthCache[c] = healthSnapshot{
+			fetchedAt: now,
+			maxHours:  windowHours,
+			cards:     full.Cards,
+			events:    full.Events,
+		}
+		s.overviewMu.Unlock()
 	}
-	s.healthCache[c] = healthSnapshot{
-		fetchedAt: now,
-		maxHours:  windowHours,
-		cards:     full.Cards,
-		events:    full.Events,
-	}
-	s.overviewMu.Unlock()
 
 	return ClusterHealthResult{
 		Cards:  full.Cards,
@@ -229,12 +233,13 @@ func filterOverviewEventsByCutoff(events []OverviewEvent, cutoff time.Time) []Ov
 	return out
 }
 
-func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) ClusterHealthResult {
+func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) (ClusterHealthResult, bool) {
 	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
 	defer cancel()
 
 	var (
 		nodes    *corev1.NodeList
+		nodesErr error
 		deps     *appsv1.DeploymentList
 		ds       *appsv1.DaemonSetList
 		sts      *appsv1.StatefulSetList
@@ -242,6 +247,7 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 		pvs      *corev1.PersistentVolumeList
 		pvcs     *corev1.PersistentVolumeClaimList
 		pods     *corev1.PodList
+		podsErr  error
 		events   *corev1.EventList
 		helmCard HealthCard
 		hasHelm  bool
@@ -251,14 +257,14 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 
 	var wg sync.WaitGroup
 	wg.Add(10)
-	go func() { defer wg.Done(); nodes, _ = c.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{}) }()
+	go func() { defer wg.Done(); nodes, nodesErr = c.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); deps, _ = c.Typed.AppsV1().Deployments("").List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); ds, _ = c.Typed.AppsV1().DaemonSets("").List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); sts, _ = c.Typed.AppsV1().StatefulSets("").List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); jobs, _ = c.Typed.BatchV1().Jobs("").List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); pvs, _ = c.Typed.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{}) }()
 	go func() { defer wg.Done(); pvcs, _ = c.Typed.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{}) }()
-	go func() { defer wg.Done(); pods, _ = c.Typed.CoreV1().Pods("").List(ctx, metav1.ListOptions{}) }()
+	go func() { defer wg.Done(); pods, podsErr = c.Typed.CoreV1().Pods("").List(ctx, metav1.ListOptions{}) }()
 	go func() {
 		defer wg.Done()
 		events, _ = c.Typed.CoreV1().Events("").List(ctx, metav1.ListOptions{FieldSelector: "type=Warning"})
@@ -309,11 +315,12 @@ func (s *Service) computeClusterHealth(c *Clients, hours int, now time.Time) Clu
 
 	cutoff := now.Add(-time.Duration(hours) * time.Hour)
 	recent := collectOverviewEvents(events, pods, cutoff)
+	cacheable := ctx.Err() == nil && nodesErr == nil && podsErr == nil
 	return ClusterHealthResult{
 		Cards:  cards,
 		Events: recent,
 		Hours:  hours,
-	}
+	}, cacheable
 }
 
 func (s *Service) fetchHelmHealthSummary(ctx context.Context, c *Clients) (HealthCard, bool) {
@@ -392,6 +399,15 @@ func (s *Service) checkLatestHelmSync(ctx context.Context, c *Clients, latest ma
 		if !strings.EqualFold(metaRev.status, "deployed") {
 			continue
 		}
+		if metaRev.rv != "" {
+			s.overviewMu.Lock()
+			if entry, ok := s.helmCache[c][key]; ok && entry.rv == metaRev.rv && entry.syncStatus != "" && time.Since(entry.syncCheckedAt) < helmSyncTTL {
+				syncByKey[key] = entry.syncStatus
+				s.overviewMu.Unlock()
+				continue
+			}
+			s.overviewMu.Unlock()
+		}
 		wg.Add(1)
 		go func(k string, mr helmMetaRev) {
 			defer wg.Done()
@@ -406,6 +422,18 @@ func (s *Service) checkLatestHelmSync(ctx context.Context, c *Clients, latest ma
 				return
 			}
 			st := computeHelmResourceStatus(ctx, c, mr.namespace, manifest)
+			if ctx.Err() == nil && st.SyncStatus != "" && mr.rv != "" {
+				s.overviewMu.Lock()
+				if byKey := s.helmCache[c]; byKey != nil {
+					entry := byKey[k]
+					if entry.rv == mr.rv {
+						entry.syncStatus = st.SyncStatus
+						entry.syncCheckedAt = time.Now().UTC()
+						byKey[k] = entry
+					}
+				}
+				s.overviewMu.Unlock()
+			}
 			mu.Lock()
 			syncByKey[k] = st.SyncStatus
 			mu.Unlock()
@@ -775,10 +803,6 @@ func summarizeHelmHealthWithSync(ctx context.Context, c *Clients, secrets *corev
 	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(rows)), true
 }
 
-func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
-	return summarizeHelmHealthWithSync(context.Background(), nil, secrets)
-}
-
 func collectOverviewEvents(events *corev1.EventList, pods *corev1.PodList, cutoff time.Time) []OverviewEvent {
 	var out []OverviewEvent
 	if events != nil {
@@ -924,25 +948,18 @@ func (s *Service) ClusterResources(contextName string) (ClusterResourcesResult, 
 	}
 
 	nodeMetrics := map[string]ContainerMetrics{}
-	metricsAvail := false
-	if nodeMetricsErr == nil {
-		metricsAvail = true
+	nodeMetricsAvail := nodeMetricsErr == nil
+	if nodeMetricsAvail {
 		nodeMetrics = parseNodeMetricsListJSON(nodeMetricsRaw)
-	} else if podMetricsErr == nil {
-		metricsAvail = true
 	}
+	podMetricsAvail := podMetricsErr == nil
 
-	var podMetrics map[string]ContainerMetrics
-	if podMetricsErr == nil {
-		podMetrics = parseAllPodsMetricsJSON(podMetricsRaw)
-	}
 	var rawPodList podMetricsListPayload
-	if podMetricsErr == nil {
+	if podMetricsAvail {
 		_ = json.Unmarshal(podMetricsRaw, &rawPodList)
 	}
-	_ = podMetrics // namespace aggregation uses rawPodList containers cleanly
 
-	return computeClusterResources(nodes, pods, nodeMetrics, &rawPodList, metricsAvail), nil
+	return computeClusterResources(nodes, pods, nodeMetrics, &rawPodList, nodeMetricsAvail, podMetricsAvail), nil
 }
 
 func parseNodeMetricsListJSON(raw []byte) map[string]ContainerMetrics {
@@ -962,7 +979,8 @@ func computeClusterResources(
 	pods *corev1.PodList,
 	nodeMetrics map[string]ContainerMetrics,
 	podMetricsList *podMetricsListPayload,
-	metricsAvailable bool,
+	nodeMetricsAvailable bool,
+	podMetricsAvailable bool,
 ) ClusterResourcesResult {
 	var (
 		clusterCPUAlloc int64
@@ -1016,7 +1034,7 @@ func computeClusterResources(
 
 			podCnt := nodePodCounts[n.Name]
 			u, hasU := nodeMetrics[n.Name]
-			nodeMetricsOK := metricsAvailable && hasU
+			nodeMetricsOK := nodeMetricsAvailable && hasU
 			if nodeMetricsOK {
 				clusterCPUUsed += u.CPUMilli
 				clusterMemUsed += u.MemoryBytes
@@ -1072,7 +1090,7 @@ func computeClusterResources(
 	}
 
 	var avg NodeAverageSummary
-	avg.MetricsAvailable = metricsAvailable
+	avg.MetricsAvailable = nodeMetricsAvailable
 	if len(scored) > 0 {
 		var sumCPU, sumMem, sumPods float64
 		for _, sn := range scored {
@@ -1107,19 +1125,19 @@ func computeClusterResources(
 	usage := []ResourceGauge{
 		{
 			Label:     "CPU",
-			UsedText:  valueOrNA(metricsAvailable, fmtCPUMilli(clusterCPUUsed)),
+			UsedText:  valueOrNA(nodeMetricsAvailable, fmtCPUMilli(clusterCPUUsed)),
 			TotalText: fmtCPUMilli(clusterCPUAlloc),
 			Pct:       clusterCPUPct,
 			Tone:      pctTone(clusterCPUPct),
-			Available: metricsAvailable,
+			Available: nodeMetricsAvailable,
 		},
 		{
 			Label:     "Memory",
-			UsedText:  valueOrNA(metricsAvailable, fmtMemBytes(clusterMemUsed)),
+			UsedText:  valueOrNA(nodeMetricsAvailable, fmtMemBytes(clusterMemUsed)),
 			TotalText: fmtMemBytes(clusterMemAlloc),
 			Pct:       clusterMemPct,
 			Tone:      pctTone(clusterMemPct),
-			Available: metricsAvailable,
+			Available: nodeMetricsAvailable,
 		},
 	}
 
@@ -1155,7 +1173,7 @@ func computeClusterResources(
 
 	// Aggregate per-namespace workload metrics and scale bar % to total cluster allocatable capacity.
 	nsUsage := map[string]ContainerMetrics{}
-	if metricsAvailable && podMetricsList != nil {
+	if podMetricsAvailable && podMetricsList != nil {
 		for _, item := range podMetricsList.Items {
 			ns := item.Metadata.Namespace
 			cur := nsUsage[ns]
@@ -1205,7 +1223,7 @@ func computeClusterResources(
 	})
 
 	return ClusterResourcesResult{
-		MetricsAvailable: metricsAvailable,
+		MetricsAvailable: nodeMetricsAvailable || podMetricsAvailable,
 		Usage:            usage,
 		Allocation:       allocation,
 		HighestNode:      highest,
@@ -1365,5 +1383,3 @@ func fmtMemBytes(bytes int64) string {
 	}
 	return fmt.Sprintf("%dB", bytes)
 }
-
-var _ = meta.NoKindMatchError{}

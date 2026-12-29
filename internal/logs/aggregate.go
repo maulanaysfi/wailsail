@@ -93,7 +93,7 @@ func (s *Service) startWorkloadWithClient(typed kubernetes.Interface, namespace,
 	if uid == "" {
 		return "", fmt.Errorf("workload UID is required")
 	}
-	ctx, id, _ := s.streams.Start(s.baseCtx, streamID)
+	ctx, id, done := s.streams.Start(s.baseCtx, streamID)
 	agg := &workloadAggregator{
 		svc:       s,
 		typed:     typed,
@@ -113,7 +113,7 @@ func (s *Service) startWorkloadWithClient(typed kubernetes.Interface, namespace,
 		lastTotal: -1,
 	}
 	go func() {
-		defer s.streams.Stop(id)
+		defer done()
 		agg.run()
 	}()
 	return id, nil
@@ -328,6 +328,7 @@ func (a *workloadAggregator) watchLoop(
 				return
 			}
 		}
+		watchStarted := time.Now()
 		w, err := watchFn(a.ctx, rv)
 		if err != nil {
 			if a.ctx.Err() != nil {
@@ -367,6 +368,14 @@ func (a *workloadAggregator) watchLoop(
 		w.Stop()
 		if expired {
 			rv = ""
+			continue
+		}
+		if time.Since(watchStarted) < time.Second || rv == "" {
+			if !sleep() {
+				return
+			}
+		} else {
+			backoff = time.Second
 		}
 	}
 }

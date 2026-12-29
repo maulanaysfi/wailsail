@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Kube, errorMessage, type ClusterHealthResult, type OverviewEvent } from "../lib/api";
+  import { observeOverflow } from "../lib/dom";
   import { age } from "../lib/format";
   import { app } from "../lib/store.svelte";
   import Select from "./Select.svelte";
@@ -76,29 +77,6 @@
 
   function toggleMsg(key: string) {
     expandedMsgs = { ...expandedMsgs, [key]: !expandedMsgs[key] };
-  }
-
-  function detectClamp(el: HTMLElement, key: string) {
-    let curKey = key;
-    const measure = () => {
-      if (expandedMsgs[curKey]) return;
-      const isOver = el.scrollHeight > el.clientHeight + 1;
-      if (!!truncatedMsgs[curKey] !== isOver) {
-        truncatedMsgs = { ...truncatedMsgs, [curKey]: isOver };
-      }
-    };
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    requestAnimationFrame(measure);
-    return {
-      update(nextKey: string) {
-        curKey = nextKey;
-        requestAnimationFrame(measure);
-      },
-      destroy() {
-        ro?.disconnect();
-      },
-    };
   }
 </script>
 
@@ -204,7 +182,16 @@
                       <span
                         class="msg-text"
                         class:clamped={!isExpanded}
-                        use:detectClamp={eKey}
+                        use:observeOverflow={{
+                          axis: "y",
+                          disabled: !!expandedMsgs[eKey],
+                          key: eKey,
+                          onChange: (isOver) => {
+                            if (!!truncatedMsgs[eKey] !== isOver) {
+                              truncatedMsgs = { ...truncatedMsgs, [eKey]: isOver };
+                            }
+                          },
+                        }}
                       >{ev.message}</span>
                       {#if canToggle}
                         <button

@@ -99,12 +99,13 @@ function tokenizeScalar(s: string, out: YamlToken[]) {
       }
     }
     // Single word/token up to flow punctuation or inline comment.
+    const hasDelim = s.includes("{") || s.includes("[") || s.includes("#");
     let j = i;
     while (j < s.length) {
       const c = s[j];
       if (c === "[" || c === "]" || c === "{" || c === "}" || c === ",") break;
       if (c === "#" && j > i && (s[j - 1] === " " || s[j - 1] === "\t")) break;
-      if ((c === " " || c === "\t") && (s.includes("{") || s.includes("[") || s.includes("#") || s[j + 1] === "#")) break;
+      if ((c === " " || c === "\t") && (hasDelim || s[j + 1] === "#")) break;
       j++;
     }
     const seg = s.slice(i, j);

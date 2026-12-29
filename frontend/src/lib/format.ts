@@ -490,3 +490,19 @@ export function timezoneOptions(): Array<{ value: string; label: string }> {
   }
   return out;
 }
+
+/**
+ * Parse a DrainNodeModal grace period value (from `<input type="number">`, which Svelte binds
+ * as `number | null`, or string). Returns `-1` when blank (pod default), a non-negative integer
+ * when valid, or `null` when invalid.
+ */
+export function parseDrainGracePeriod(raw: number | string | null | undefined): number | null {
+  if (raw === null || raw === undefined) return -1;
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= 0 ? raw : null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") return -1;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}

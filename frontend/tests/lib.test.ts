@@ -16,6 +16,7 @@ import {
   maskSecretKey,
   measureTextWidth,
   parseCPUMilli,
+  parseDrainGracePeriod,
   parseMemoryBytes,
   timezoneOptions,
   toastTimeoutMs,
@@ -840,4 +841,18 @@ test("buildIngressSections and disconnected buildResourceMeter behave as expecte
   assert.equal(noMetrics.hasReqLimFallback, true);
   assert.equal(noMetrics.reqPart, "100m");
   assert.equal(noMetrics.limPart, "500m");
+});
+
+test("parseDrainGracePeriod handles number, null, and string values", () => {
+  assert.equal(parseDrainGracePeriod(null), -1);
+  assert.equal(parseDrainGracePeriod(undefined), -1);
+  assert.equal(parseDrainGracePeriod(""), -1);
+  assert.equal(parseDrainGracePeriod("   "), -1);
+  assert.equal(parseDrainGracePeriod(0), 0);
+  assert.equal(parseDrainGracePeriod(30), 30);
+  assert.equal(parseDrainGracePeriod("45"), 45);
+  assert.equal(parseDrainGracePeriod(-1), null);
+  assert.equal(parseDrainGracePeriod(1.5), null);
+  assert.equal(parseDrainGracePeriod("abc"), null);
+  assert.equal(parseDrainGracePeriod(Number.NaN), null);
 });

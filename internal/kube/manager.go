@@ -63,12 +63,22 @@ func NewManager() *Manager {
 // dropped.
 func (m *Manager) SetKubeconfigPaths(paths []string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.customPaths = append([]string(nil), paths...)
 	m.custom = len(paths) > 0
 	m.rebuildRulesLocked()
 	m.gen++
+	dropped := m.clients
 	m.clients = map[string]*Clients{}
+	m.mu.Unlock()
+	closeClients(dropped)
+}
+
+func closeClients(dropped map[string]*Clients) {
+	for _, c := range dropped {
+		if c != nil && c.HTTP != nil {
+			c.HTTP.CloseIdleConnections()
+		}
+	}
 }
 
 func (m *Manager) rebuildRulesLocked() {
@@ -188,8 +198,10 @@ func (m *Manager) Reset() {
 		m.rebuildRulesLocked()
 	}
 	m.gen++
+	dropped := m.clients
 	m.clients = map[string]*Clients{}
 	m.mu.Unlock()
+	closeClients(dropped)
 }
 
 // For returns (and caches) the clients for the named context.
@@ -260,6 +272,9 @@ func (m *Manager) For(contextName string) (*Clients, error) {
 	if m.gen == gen {
 		if existing, ok := m.clients[contextName]; ok {
 			m.mu.Unlock()
+			if c.HTTP != nil {
+				c.HTTP.CloseIdleConnections()
+			}
 			return existing, nil
 		}
 		m.clients[contextName] = c
