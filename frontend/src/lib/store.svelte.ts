@@ -109,7 +109,7 @@ class AppState {
   forwardTarget = $state<Selection | null>(null);
   scaleTarget = $state<{ sel: Selection; replicas: number } | null>(null);
   drainNodeName = $state("");
-  editOnOpen = $state(false);
+  editOnOpenKey = $state<string | null>(null);
   cancelYamlEdit: (() => void) | null = null;
   reconnectNonce = $state(0);
   checkingUpdate = $state(false);
@@ -947,7 +947,7 @@ class AppState {
   }
 
   openEdit(sel: Selection) {
-    this.editOnOpen = true;
+    this.editOnOpenKey = `${this.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`;
     if (this.activeTab) {
       this.clearPageTabView(this.activeTab.id);
       this.pageTabs = navigatePageTab(this.pageTabs, this.activeTab.id, sel);

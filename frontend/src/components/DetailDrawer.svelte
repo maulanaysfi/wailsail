@@ -174,7 +174,8 @@
         : yaml,
   );
   const dirty = $derived(editing && draft !== activeYaml);
-  const selResetKey = $derived(`${tabId ?? ""}\0${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+  const selObjectKey = $derived(`${app.context}\0${sel.type.group}\0${sel.type.resource}\0${sel.namespace}\0${sel.name}`);
+  const selResetKey = $derived(`${tabId ?? ""}\0${selObjectKey}`);
 
   function isNotFoundError(msg: string): boolean {
     return /\bnot found\b|\b404\b/i.test(msg);
@@ -257,17 +258,17 @@
     }
   }
 
-  let loadedKey = "";
+  let loadedKey = $state("");
 
   $effect(() => {
-    if (!app.editOnOpen || loading) return;
+    if (!visible || app.editOnOpenKey !== selObjectKey || loadedKey !== selResetKey || loading) return;
     if (error) {
-      untrack(() => (app.editOnOpen = false));
+      untrack(() => (app.editOnOpenKey = null));
       return;
     }
     if (isHelmRelease ? helmDetail : yaml) {
       untrack(() => {
-        app.editOnOpen = false;
+        app.editOnOpenKey = null;
         startEdit();
       });
     }
@@ -346,13 +347,34 @@
     tab = "yaml";
   }
 
-  function cancelEdit() {
+  async function cancelEdit() {
+    if (dirty) {
+      const ok = await app.confirm(
+        "Discard unsaved changes?",
+        `You have unsaved ${isHelmRelease ? "values" : "YAML"} edits for ${sel.name}. Discard them?`,
+        true,
+      );
+      if (!ok) return;
+    }
     editing = false;
     draft = activeYaml;
   }
 
+  async function closeDrawer() {
+    if (dirty) {
+      const ok = await app.confirm(
+        "Discard unsaved changes?",
+        `You have unsaved ${isHelmRelease ? "values" : "YAML"} edits for ${sel.name}. Close anyway?`,
+        true,
+      );
+      if (!ok) return;
+    }
+    if (onClose) onClose();
+    else app.closeSelection();
+  }
+
   $effect(() => {
-    if (!editing) return;
+    if (!editing || !visible) return;
     app.cancelYamlEdit = cancelEdit;
     return () => {
       if (app.cancelYamlEdit === cancelEdit) app.cancelYamlEdit = null;
@@ -614,7 +636,7 @@
     </div>
     <button
       class="ghost close"
-      onclick={() => (onClose ? onClose() : app.closeSelection())}
+      onclick={closeDrawer}
       title={fullPage ? "Close tab" : "Close detail panel (Esc)"}
     >
       ✕
