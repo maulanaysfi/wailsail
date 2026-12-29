@@ -803,6 +803,10 @@ func summarizeHelmHealthWithSync(ctx context.Context, c *Clients, secrets *corev
 	return makeHealthCard("helm-releases", "Helm", "Releases", "helm.sh/Release", "healthy", "release", "releases", healthy, len(rows)), true
 }
 
+func summarizeHelmHealth(secrets *corev1.SecretList) (HealthCard, bool) {
+	return summarizeHelmHealthWithSync(context.Background(), nil, secrets)
+}
+
 func collectOverviewEvents(events *corev1.EventList, pods *corev1.PodList, cutoff time.Time) []OverviewEvent {
 	var out []OverviewEvent
 	if events != nil {

@@ -107,6 +107,42 @@
     "CustomResourceDefinition",
   ]);
 
+  const curatedSpecKinds = new Set([
+    "Pod",
+    "Deployment",
+    "StatefulSet",
+    "DaemonSet",
+    "ReplicaSet",
+    "Job",
+    "CronJob",
+    "Service",
+    "Node",
+    "PersistentVolumeClaim",
+    "PersistentVolume",
+    "ConfigMap",
+    "Secret",
+    "CustomResourceDefinition",
+  ]);
+
+  function detectLabelsOverflow(el: HTMLElement, _key: string) {
+    const measure = () => {
+      if (labelsExpanded) return;
+      const over = el.scrollHeight > el.clientHeight + 1;
+      if (labelsOverflow !== over) labelsOverflow = over;
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    requestAnimationFrame(measure);
+    return {
+      update(_nextKey: string) {
+        requestAnimationFrame(measure);
+      },
+      destroy() {
+        ro?.disconnect();
+      },
+    };
+  }
+
   const kk = $derived(kindKey(sel.type));
   const isPod = $derived(kk === "/Pod");
   const isNode = $derived(kk === "/Node");
