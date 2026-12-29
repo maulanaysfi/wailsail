@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Application Log File (`internal/settings/applog.go`, `main.go`, `store.svelte.ts`)**: Wrote application logs to `<UserConfigDir>/wailsail/wailsail.log` (same directory as `settings.json`), rotating to `wailsail.log.1` at 5 MiB, mirroring output to stderr, and bridging frontend `warn`/`error` toasts via `Settings.Log`.
 
 ### Fixed
+- **Blank App Log on Windows GUI Builds (`internal/settings/applog.go`, `main.go`)**: Replaced `io.MultiWriter(os.Stderr, f)` (which stopped before writing to `wailsail.log` when `os.Stderr` had no valid handle on Windows GUI builds) with a best-effort writer that always writes to the log file, and passed the same writer to Wails' `slog.Logger`.
+- **Windows WebView2 User Data Path (`main.go`)**: Set `Windows.WebviewUserDataPath` to the `wailsail` config directory so `EBWebView` is stored alongside `settings.json` and `wailsail.log` instead of under a binary-named directory.
 - **Page Tab Reload on Switch (`App.svelte`)**: Kept all open `pageTabs` mounted (hiding inactive tabs with `display: none`) so switching between tabs preserves loaded data, expanded sections, drafts, and scroll position without refetching.
 
 ### Added
