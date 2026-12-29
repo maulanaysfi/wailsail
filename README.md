@@ -121,4 +121,4 @@ See [AGENTS.md](AGENTS.md) for architecture and service contracts, and [RELEASE.
 
 ## Credits & Licenses
 
-Built with [Go](https://go.dev/) (BSD-3-Clause), [Wails v3](https://v3.wails.io/) (MIT), [Svelte 5](https://svelte.dev/) (MIT), and [Google Sans Flex](frontend/public/fonts/OFL.txt) (SIL OFL 1.1).
+Licensed under [MIT](LICENSE). Built with [Go](https://go.dev/) (BSD-3-Clause), [Wails v3](https://v3.wails.io/) (MIT), [Svelte 5](https://svelte.dev/) (MIT), and [Google Sans Flex](frontend/public/fonts/OFL.txt) (SIL OFL 1.1).
