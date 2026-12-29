@@ -321,7 +321,9 @@ func (s *Service) GetHelmRelease(contextName, namespace, name string) (HelmRelea
 	if err != nil {
 		return HelmReleaseDetail{}, err
 	}
-	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
 	if err != nil {
 		return HelmReleaseDetail{}, err
 	}
@@ -399,7 +401,9 @@ func (s *Service) HelmReleaseStatus(contextName, namespace, name string) (HelmRe
 	if err != nil {
 		return HelmResourceStatus{}, err
 	}
-	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	ctx, cancel := context.WithTimeout(s.baseCtx, metaRequestTimeout)
+	defer cancel()
+	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
 	if err != nil {
 		return HelmResourceStatus{}, err
 	}
@@ -407,7 +411,7 @@ func (s *Service) HelmReleaseStatus(contextName, namespace, name string) (HelmRe
 		return HelmResourceStatus{SyncStatus: "Unknown"}, fmt.Errorf("helm release %q not found in namespace %q", name, namespace)
 	}
 	latest := records[0].rel
-	return computeHelmResourceStatus(s.baseCtx, c, namespace, latest.Manifest), nil
+	return computeHelmResourceStatus(ctx, c, namespace, latest.Manifest), nil
 }
 
 func computeHelmResourceStatus(parentCtx context.Context, c *Clients, defaultNamespace, manifest string) HelmResourceStatus {
@@ -683,7 +687,9 @@ func (s *Service) RollbackHelmRelease(contextName, namespace, name string, revis
 	if err != nil {
 		return err
 	}
-	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
+	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
 	if err != nil {
 		return err
 	}
@@ -755,7 +761,9 @@ func (s *Service) UpgradeHelmRelease(contextName, namespace, name, valuesYAML st
 		}
 	}
 
-	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
+	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
 	if err != nil {
 		return err
 	}
@@ -822,7 +830,9 @@ func (s *Service) UninstallHelmRelease(contextName, namespace, name string) erro
 }
 
 func (s *Service) uninstallHelmRelease(c *Clients, namespace, name string) error {
-	records, err := s.listHelmReleaseRecords(s.baseCtx, c, namespace, name)
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
+	records, err := s.listHelmReleaseRecords(ctx, c, namespace, name)
 	if err != nil {
 		return err
 	}
@@ -858,7 +868,7 @@ func (s *Service) uninstallHelmRelease(c *Clients, namespace, name string) error
 	}
 
 	for _, rec := range records {
-		if err := c.Typed.CoreV1().Secrets(namespace).Delete(s.baseCtx, rec.secret.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.Typed.CoreV1().Secrets(namespace).Delete(ctx, rec.secret.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
@@ -912,7 +922,9 @@ func (s *Service) deleteUnstructuredObject(c *Clients, defaultNamespace string, 
 		}
 		return err
 	}
-	err = s.resourceClient(c, ref, obj.GetNamespace()).Delete(s.baseCtx, obj.GetName(), metav1.DeleteOptions{})
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
+	err = s.resourceClient(c, ref, obj.GetNamespace()).Delete(ctx, obj.GetName(), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -941,7 +953,9 @@ func (s *Service) commitHelmRevision(c *Clients, namespace string, existing []st
 			"release": encoded,
 		},
 	}
-	if _, err := c.Typed.CoreV1().Secrets(namespace).Create(s.baseCtx, sec, metav1.CreateOptions{}); err != nil {
+	ctx, cancel := context.WithTimeout(s.baseCtx, mutationRequestTimeout)
+	defer cancel()
+	if _, err := c.Typed.CoreV1().Secrets(namespace).Create(ctx, sec, metav1.CreateOptions{}); err != nil {
 		return err
 	}
 
@@ -967,7 +981,7 @@ func (s *Service) commitHelmRevision(c *Clients, namespace string, existing []st
 		}
 		secCopy.Labels["status"] = "superseded"
 		secCopy.Data["release"] = enc
-		if _, err := c.Typed.CoreV1().Secrets(namespace).Update(s.baseCtx, secCopy, metav1.UpdateOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if _, err := c.Typed.CoreV1().Secrets(namespace).Update(ctx, secCopy, metav1.UpdateOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			if firstErr == nil {
 				firstErr = err
 			}

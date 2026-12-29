@@ -477,14 +477,16 @@ func helmTemplateFuncs(t *template.Template, includedNames map[string]int, funcM
 			if mapping.Scope.Name() == "namespace" && namespace != "" {
 				ri = c.Dynamic.Resource(mapping.Resource).Namespace(namespace)
 			}
+			lctx, cancel := context.WithTimeout(context.Background(), metaRequestTimeout)
+			defer cancel()
 			if name == "" {
-				list, err := ri.List(context.Background(), metav1.ListOptions{})
+				list, err := ri.List(lctx, metav1.ListOptions{})
 				if err != nil {
 					return map[string]any{}, nil
 				}
 				return list.UnstructuredContent(), nil
 			}
-			obj, err := ri.Get(context.Background(), name, metav1.GetOptions{})
+			obj, err := ri.Get(lctx, name, metav1.GetOptions{})
 			if err != nil {
 				return map[string]any{}, nil
 			}

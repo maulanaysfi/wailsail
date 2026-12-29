@@ -128,7 +128,9 @@ func (s *Service) ServicePorts(contextName, namespace, name string) ([]kube.Cont
 	if err != nil {
 		return nil, err
 	}
-	svc, err := c.Typed.CoreV1().Services(namespace).Get(s.baseCtx, name, metav1.GetOptions{})
+	ctx, cancel := context.WithTimeout(s.baseCtx, 8*time.Second)
+	defer cancel()
+	svc, err := c.Typed.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
