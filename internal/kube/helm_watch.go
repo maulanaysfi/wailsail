@@ -246,6 +246,7 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 		}
 
 		timeout := int64(300)
+		watchStarted := time.Now()
 		w, err := c.Typed.CoreV1().Secrets(namespace).Watch(ctx, metav1.ListOptions{
 			LabelSelector:       labelSel,
 			FieldSelector:       opts.fieldSelector,
@@ -316,6 +317,14 @@ func (c *Clients) runHelmWatch(ctx context.Context, namespace string, opts watch
 		w.Stop()
 		if expired {
 			rv = ""
+			continue
+		}
+		if time.Since(watchStarted) < time.Second || rv == "" {
+			if !sleep() {
+				return
+			}
+		} else {
+			resetBackoff()
 		}
 	}
 }

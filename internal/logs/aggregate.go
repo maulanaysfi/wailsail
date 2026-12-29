@@ -328,6 +328,7 @@ func (a *workloadAggregator) watchLoop(
 				return
 			}
 		}
+		watchStarted := time.Now()
 		w, err := watchFn(a.ctx, rv)
 		if err != nil {
 			if a.ctx.Err() != nil {
@@ -367,6 +368,14 @@ func (a *workloadAggregator) watchLoop(
 		w.Stop()
 		if expired {
 			rv = ""
+			continue
+		}
+		if time.Since(watchStarted) < time.Second || rv == "" {
+			if !sleep() {
+				return
+			}
+		} else {
+			backoff = time.Second
 		}
 	}
 }
