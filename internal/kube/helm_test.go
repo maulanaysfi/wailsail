@@ -445,3 +445,49 @@ func TestRenderHelmChartExcludesHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitHelmRevisionCreatesBeforeSuperseding(t *testing.T) {
+	oldRel := sampleHelmRelease(1, "deployed", 1)
+	raw, err := encodeHelmReleaseData(oldRel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      helmSecretName("webapp", 1),
+			Namespace: "prod",
+			Labels:    map[string]string{"owner": "helm", "name": "webapp", "version": "1", "status": "deployed"},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": raw},
+	}
+
+	// Failure on Create must leave v1 deployed.
+	fakeFail := k8sfake.NewSimpleClientset(oldSec.DeepCopy())
+	fakeFail.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "v2", nil)
+	})
+	svc := &Service{baseCtx: context.Background()}
+	err = svc.commitHelmRevision(&Clients{Typed: fakeFail}, "prod", []storedHelmRecord{{secret: oldSec.DeepCopy(), rel: sampleHelmRelease(1, "deployed", 1)}}, sampleHelmRelease(2, "deployed", 2))
+	if err == nil {
+		t.Fatal("expected create error")
+	}
+	stillDeployed, err := fakeFail.CoreV1().Secrets("prod").Get(context.Background(), oldSec.Name, metav1.GetOptions{})
+	if err != nil || stillDeployed.Labels["status"] != "deployed" {
+		t.Fatalf("expected v1 to remain deployed on Create failure, got status=%q err=%v", stillDeployed.Labels["status"], err)
+	}
+
+	// Success on Create must create v2 and mark v1 superseded.
+	fakeOK := k8sfake.NewSimpleClientset(oldSec.DeepCopy())
+	if err := svc.commitHelmRevision(&Clients{Typed: fakeOK}, "prod", []storedHelmRecord{{secret: oldSec.DeepCopy(), rel: sampleHelmRelease(1, "deployed", 1)}}, sampleHelmRelease(2, "deployed", 2)); err != nil {
+		t.Fatalf("commitHelmRevision failed: %v", err)
+	}
+	v1, _ := fakeOK.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 1), metav1.GetOptions{})
+	v2, _ := fakeOK.CoreV1().Secrets("prod").Get(context.Background(), helmSecretName("webapp", 2), metav1.GetOptions{})
+	if v1 == nil || v1.Labels["status"] != "superseded" {
+		t.Fatalf("expected v1 superseded, got %+v", v1)
+	}
+	if v2 == nil || v2.Labels["status"] != "deployed" {
+		t.Fatalf("expected v2 deployed, got %+v", v2)
+	}
+}

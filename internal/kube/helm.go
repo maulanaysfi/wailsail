@@ -915,25 +915,6 @@ func (s *Service) deleteUnstructuredObject(c *Clients, defaultNamespace string, 
 }
 
 func (s *Service) commitHelmRevision(c *Clients, namespace string, existing []storedHelmRecord, newRel *helmRelease) error {
-	for _, rec := range existing {
-		if rec.rel.status() != "deployed" {
-			continue
-		}
-		if rec.rel.Info == nil {
-			rec.rel.Info = &helmInfo{}
-		}
-		rec.rel.Info.Status = "superseded"
-		if enc, err := encodeHelmReleaseData(rec.rel); err == nil {
-			secCopy := rec.secret.DeepCopy()
-			if secCopy.Labels == nil {
-				secCopy.Labels = map[string]string{}
-			}
-			secCopy.Labels["status"] = "superseded"
-			secCopy.Data["release"] = enc
-			_, _ = c.Typed.CoreV1().Secrets(namespace).Update(s.baseCtx, secCopy, metav1.UpdateOptions{})
-		}
-	}
-
 	encoded, err := encodeHelmReleaseData(newRel)
 	if err != nil {
 		return err
@@ -955,6 +936,37 @@ func (s *Service) commitHelmRevision(c *Clients, namespace string, existing []st
 			"release": encoded,
 		},
 	}
-	_, err = c.Typed.CoreV1().Secrets(namespace).Create(s.baseCtx, sec, metav1.CreateOptions{})
-	return err
+	if _, err := c.Typed.CoreV1().Secrets(namespace).Create(s.baseCtx, sec, metav1.CreateOptions{}); err != nil {
+		return err
+	}
+
+	var firstErr error
+	for _, rec := range existing {
+		if rec.rel.status() != "deployed" {
+			continue
+		}
+		if rec.rel.Info == nil {
+			rec.rel.Info = &helmInfo{}
+		}
+		rec.rel.Info.Status = "superseded"
+		enc, err := encodeHelmReleaseData(rec.rel)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		secCopy := rec.secret.DeepCopy()
+		if secCopy.Labels == nil {
+			secCopy.Labels = map[string]string{}
+		}
+		secCopy.Labels["status"] = "superseded"
+		secCopy.Data["release"] = enc
+		if _, err := c.Typed.CoreV1().Secrets(namespace).Update(s.baseCtx, secCopy, metav1.UpdateOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
